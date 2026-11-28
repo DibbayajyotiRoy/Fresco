@@ -698,7 +698,7 @@
   "“{name}” set. Close the window; it keeps playing": "“{name}” सेट किया गया। विंडो बंद करें; यह चलता रहेगा",
   "↑↓ navigate · Enter run · Esc close": "↑↓ नेविगेट करें · Enter चलाएँ · Esc बंद करें",
   "Pause when an app covers the screen": "ऐप के स्क्रीन को ढकने पर रोकें",
-  "Pauses when any large window covers 90% of the screen; fullscreen apps always pause": "कोई भी बड़ी विंडो स्क्रीन का 90% ढकने पर रोकता है; फ़ुलस्क्रीन ऐप हमेशा रोकते हैं",
+  "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause": "विंडो (साथ-साथ बंटी हुई भी) स्क्रीन का 90% ढकने पर रोकता है; फ़ुलस्क्रीन ऐप हमेशा रोकते हैं",
   "Window covers screen": "विंडो स्क्रीन को ढक रही है",
   "Performance mode": "परफ़ॉर्मेंस मोड",
   "Turns off widgets, audio visualiser, hover previews and lowers video quality — for gaming and older PCs": "विजेट, ऑडियो विज़ुअलाइज़र और होवर पूर्वावलोकन बंद करता है और वीडियो गुणवत्ता घटाता है — गेमिंग और पुराने पीसी के लिए",
@@ -714,8 +714,6 @@
   "Show icon in the system tray": "सिस्टम ट्रे में आइकन दिखाएँ",
   "RESUMES AT NEXT LOGIN": "अगले लॉगिन पर फिर शुरू होगा",
   "LOCK SCREEN ONLY": "केवल लॉक स्क्रीन",
-  "Fresco updated": "Fresco अपडेट हुआ",
-  "The latest version was installed. Restart Fresco to apply it.": "नवीनतम वर्ज़न इंस्टॉल हो गया है। इसे लागू करने के लिए Fresco फिर से शुरू करें।",
   "Dissolve": "क्रॉस-डिज़ॉल्व",
   "Wipe": "वाइप",
   "Grow": "ग्रो",
@@ -723,5 +721,7 @@
   "Cross-dissolves from the old wallpaper into the new one.": "पुराने वॉलपेपर से धीरे-धीरे नए वॉलपेपर में बदल जाता है।",
   "The new wallpaper wipes across the old one.": "नया वॉलपेपर पुराने वॉलपेपर के ऊपर से फैलता हुआ आता है।",
   "The new wallpaper grows out of a circle in the middle.": "नया वॉलपेपर बीच में एक वृत्त से फैलकर बड़ा होता है।",
-  "The old wallpaper shrinks away into the middle.": "पुराना वॉलपेपर बीच की ओर सिकुड़कर गायब हो जाता है।"
+  "The old wallpaper shrinks away into the middle.": "पुराना वॉलपेपर बीच की ओर सिकुड़कर गायब हो जाता है।",
+  "Animate only the active screen": "केवल सक्रिय स्क्रीन पर एनिमेट करें",
+  "With several monitors, pauses the wallpaper on every screen except the one you're using": "कई मॉनिटर होने पर, आप जिस स्क्रीन पर हैं उसके अलावा हर स्क्रीन पर वॉलपेपर रोक देता है"
 }

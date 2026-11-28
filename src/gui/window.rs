@@ -1883,9 +1883,25 @@ fn build_behavior_page(state: &Rc<RefCell<AppState>>) -> gtk4::Box {
         },
     );
     covered_row.set_tooltip_text(Some(t!(
-        "Pauses when any large window covers 90% of the screen; fullscreen apps always pause"
+        "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause"
     )));
     popover_box.append(&covered_row);
+    let other_monitors_row = switch_row(
+        t!("Animate only the active screen"),
+        state.borrow().config.pause_other_monitors,
+        {
+            let state2 = state.clone();
+            move |active| {
+                let mut s = state2.borrow_mut();
+                s.config.pause_other_monitors = active;
+                s.config.save().ok();
+            }
+        },
+    );
+    other_monitors_row.set_tooltip_text(Some(t!(
+        "With several monitors, pauses the wallpaper on every screen except the one you're using"
+    )));
+    popover_box.append(&other_monitors_row);
     // Quick schedule pause — only shown when a schedule exists. Turning it off
     // here keeps the configured day/night setup (unlike Advanced's "Off",
     // which deletes it); users kept hunting for this switch.

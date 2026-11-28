@@ -1897,6 +1897,10 @@ pub struct Config {
     /// normal apps and non-fullscreen games also pause the wallpaper.
     #[serde(default, alias = "pause_on_maximized")]
     pub pause_on_covered: bool,
+    /// Multi-monitor: pause the wallpaper on every screen except the one with
+    /// the focused window, so a weak machine only decodes one video.
+    #[serde(default)]
+    pub pause_other_monitors: bool,
     #[serde(default)]
     pub scaling: Scaling,
     /// Global decode-load reduction; see [`PowerSaving`].
@@ -2162,6 +2166,7 @@ impl Default for Config {
             enabled: true,
             pause_on_battery: false,
             pause_on_covered: false,
+            pause_other_monitors: false,
             scaling: Scaling::default(),
             power_saving: PowerSaving::default(),
             transition: None,
@@ -2922,6 +2927,7 @@ mod tests {
             power_saving: PowerSaving::Reduced,
             low_memory: false,
             pause_on_covered: false,
+            pause_other_monitors: false,
             widgets: Some(Widgets::default()),
             ..Config::default()
         };
@@ -3044,6 +3050,7 @@ mod tests {
         });
         cfg.pause_on_battery = true;
         cfg.pause_on_covered = true;
+        cfg.pause_other_monitors = true;
         cfg.monitors.insert(
             "HDMI-1".into(),
             Wallpaper {

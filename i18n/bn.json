@@ -698,7 +698,7 @@
   "“{name}” set. Close the window; it keeps playing": "“{name}” সেট করা হয়েছে। উইন্ডো বন্ধ করুন; এটি চলতেই থাকবে",
   "↑↓ navigate · Enter run · Esc close": "↑↓ নেভিগেট · Enter চালান · Esc বন্ধ করুন",
   "Pause when an app covers the screen": "কোনো অ্যাপ স্ক্রিন ঢেকে দিলে বিরতি দিন",
-  "Pauses when any large window covers 90% of the screen; fullscreen apps always pause": "কোনো বড় উইন্ডো স্ক্রিনের 90% ঢেকে দিলে বিরতি দেয়; ফুলস্ক্রিন অ্যাপ চললে সবসময় বিরতি দেওয়া হয়",
+  "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause": "উইন্ডো স্ক্রিনের 90% ঢেকে দিলে বিরতি দেয়, পাশাপাশি ভাগ করা উইন্ডো দিয়ে ঢাকলেও; ফুলস্ক্রিন অ্যাপ চললে সবসময় বিরতি দেওয়া হয়",
   "Window covers screen": "উইন্ডো স্ক্রিন ঢেকে রেখেছে",
   "Performance mode": "পারফরম্যান্স মোড",
   "Turns off widgets, audio visualiser, hover previews and lowers video quality — for gaming and older PCs": "উইজেট, অডিও ভিজুয়ালাইজার ও কার্সার রাখলে ভিডিওর পূর্বরূপ বন্ধ করে এবং ভিডিওর মান কমায় — গেমিং ও পুরোনো পিসির জন্য",
@@ -714,8 +714,6 @@
   "Show icon in the system tray": "সিস্টেম ট্রেতে আইকন দেখান",
   "RESUMES AT NEXT LOGIN": "পরবর্তী লগইনে আবার চালু হবে",
   "LOCK SCREEN ONLY": "শুধু লক স্ক্রিন",
-  "Fresco updated": "Fresco আপডেট হয়েছে",
-  "The latest version was installed. Restart Fresco to apply it.": "সর্বশেষ সংস্করণ ইনস্টল করা হয়েছে। এটি প্রয়োগ করতে Fresco পুনরায় চালু করুন।",
   "Dissolve": "ক্রস-ডিজল্ভ",
   "Wipe": "ওয়াইপ",
   "Grow": "গ্রো",
@@ -723,5 +721,7 @@
   "Cross-dissolves from the old wallpaper into the new one.": "পুরোনো ওয়ালপেপার থেকে ধীরে ধীরে নতুনটিতে মিশে যায়।",
   "The new wallpaper wipes across the old one.": "নতুন ওয়ালপেপারটি পুরোনোটির উপর দিয়ে সরে আসে।",
   "The new wallpaper grows out of a circle in the middle.": "নতুন ওয়ালপেপারটি মাঝখানের একটি বৃত্ত থেকে বড় হয়ে ওঠে।",
-  "The old wallpaper shrinks away into the middle.": "পুরোনো ওয়ালপেপারটি মাঝখানের দিকে ছোট হয়ে সরে যায়।"
+  "The old wallpaper shrinks away into the middle.": "পুরোনো ওয়ালপেপারটি মাঝখানের দিকে ছোট হয়ে সরে যায়।",
+  "Animate only the active screen": "শুধু সক্রিয় স্ক্রিনে অ্যানিমেট করুন",
+  "With several monitors, pauses the wallpaper on every screen except the one you're using": "একাধিক মনিটর থাকলে আপনি যেটি ব্যবহার করছেন সেটি ছাড়া বাকি সব স্ক্রিনে ওয়ালপেপার থামিয়ে রাখে"
 }

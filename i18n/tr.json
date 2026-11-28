@@ -698,7 +698,7 @@
   "“{name}” set. Close the window; it keeps playing": "“{name}” ayarlandı. Pencereyi kapatabilirsiniz; oynatmaya devam eder",
   "↑↓ navigate · Enter run · Esc close": "↑↓ gezinme · Enter çalıştır · Esc kapat",
   "Pause when an app covers the screen": "Bir uygulama ekranı kapladığında duraklat",
-  "Pauses when any large window covers 90% of the screen; fullscreen apps always pause": "Herhangi bir büyük pencere ekranın %90’ını kapladığında duraklatır; tam ekran uygulamalar her zaman duraklatır",
+  "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause": "Pencereler ekranın %90’ını kapladığında duraklatır, yan yana bölünmüş olsalar bile; tam ekran uygulamalar her zaman duraklatır",
   "Window covers screen": "Pencere ekranı kaplıyor",
   "Performance mode": "Performans modu",
   "Turns off widgets, audio visualiser, hover previews and lowers video quality — for gaming and older PCs": "Widget’ları, ses görselleştiriciyi ve üzerine gelince önizlemeleri kapatır, video kalitesini düşürür — oyunlar ve eski bilgisayarlar için",
@@ -714,8 +714,6 @@
   "Show icon in the system tray": "Simgeyi sistem tepsisinde göster",
   "RESUMES AT NEXT LOGIN": "SONRAKİ OTURUMDA DEVAM EDER",
   "LOCK SCREEN ONLY": "YALNIZCA KİLİT EKRANI",
-  "Fresco updated": "Fresco güncellendi",
-  "The latest version was installed. Restart Fresco to apply it.": "En son sürüm kuruldu. Uygulamak için Fresco’yu yeniden başlatın.",
   "Dissolve": "Çapraz geçiş",
   "Wipe": "Kaydırma",
   "Grow": "Büyüme",
@@ -723,5 +721,7 @@
   "Cross-dissolves from the old wallpaper into the new one.": "Eski duvar kâğıdından yeniye yumuşak bir geçişle değişir.",
   "The new wallpaper wipes across the old one.": "Yeni duvar kâğıdı eskisinin üzerinden kayarak geçer.",
   "The new wallpaper grows out of a circle in the middle.": "Yeni duvar kâğıdı ortadaki bir daireden genişleyerek büyür.",
-  "The old wallpaper shrinks away into the middle.": "Eski duvar kâğıdı ortaya doğru küçülerek kaybolur."
+  "The old wallpaper shrinks away into the middle.": "Eski duvar kâğıdı ortaya doğru küçülerek kaybolur.",
+  "Animate only the active screen": "Yalnızca etkin ekranı canlandır",
+  "With several monitors, pauses the wallpaper on every screen except the one you're using": "Birden fazla monitörde, kullandığınız ekran dışındaki tüm ekranlardaki duvar kâğıdını duraklatır"
 }

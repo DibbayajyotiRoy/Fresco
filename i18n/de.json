@@ -698,7 +698,7 @@
   "“{name}” set. Close the window; it keeps playing": "„{name}“ festgelegt. Schließen Sie das Fenster; die Wiedergabe läuft weiter",
   "↑↓ navigate · Enter run · Esc close": "↑↓ Navigieren · Eingabetaste Ausführen · Esc Schließen",
   "Pause when an app covers the screen": "Pausieren, wenn eine App den Bildschirm verdeckt",
-  "Pauses when any large window covers 90% of the screen; fullscreen apps always pause": "Pausiert, wenn ein großes Fenster 90% des Bildschirms verdeckt; Vollbild-Apps pausieren immer",
+  "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause": "Pausiert, wenn Fenster 90% des Bildschirms verdecken, auch wenn sie nebeneinander angeordnet sind; Vollbild-Apps pausieren immer",
   "Window covers screen": "Fenster verdeckt den Bildschirm",
   "Performance mode": "Leistungsmodus",
   "Turns off widgets, audio visualiser, hover previews and lowers video quality — for gaming and older PCs": "Schaltet Widgets, Audiovisualisierung und Vorschauen beim Darüberfahren ab und senkt die Videoqualität — für Spiele und ältere PCs",
@@ -714,8 +714,6 @@
   "Show icon in the system tray": "Symbol im Infobereich anzeigen",
   "RESUMES AT NEXT LOGIN": "STARTET BEIM NÄCHSTEN LOGIN",
   "LOCK SCREEN ONLY": "NUR SPERRBILDSCHIRM",
-  "Fresco updated": "Fresco aktualisiert",
-  "The latest version was installed. Restart Fresco to apply it.": "Die neueste Version wurde installiert. Starten Sie Fresco neu, um sie anzuwenden.",
   "Dissolve": "Überblenden",
   "Wipe": "Wischen",
   "Grow": "Wachsen",
@@ -723,5 +721,7 @@
   "Cross-dissolves from the old wallpaper into the new one.": "Blendet vom alten Hintergrundbild sanft in das neue über.",
   "The new wallpaper wipes across the old one.": "Das neue Hintergrundbild wischt über das alte.",
   "The new wallpaper grows out of a circle in the middle.": "Das neue Hintergrundbild wächst aus einem Kreis in der Mitte heraus.",
-  "The old wallpaper shrinks away into the middle.": "Das alte Hintergrundbild schrumpft zur Mitte hin weg."
+  "The old wallpaper shrinks away into the middle.": "Das alte Hintergrundbild schrumpft zur Mitte hin weg.",
+  "Animate only the active screen": "Nur den aktiven Bildschirm animieren",
+  "With several monitors, pauses the wallpaper on every screen except the one you're using": "Bei mehreren Monitoren wird das Hintergrundbild auf allen Bildschirmen außer dem, den du gerade nutzt, pausiert"
 }

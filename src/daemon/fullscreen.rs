@@ -34,6 +34,8 @@
 //! thread and never touches the players — the supervisor reads
 //! [`FullscreenWatch::fullscreen_connectors`] and folds it into its one pause
 //! decision, so Fresco stays the single authority over each player's pause state.
+//!
+//! The activated state also tells the daemon which output has focus, for the "pause other monitors" option ([`FullscreenWatch::focused_connectors`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -50,9 +52,10 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
 /// protocols, and (deliberately, on COSMIC's side) the same values: wlr
 /// `zwlr_foreign_toplevel_handle_v1.state` and COSMIC
 /// `zcosmic_toplevel_handle_v1.state` both define maximized = 0,
-/// minimized = 1, fullscreen = 3.
+/// minimized = 1, activated = 2, fullscreen = 3.
 const STATE_MAXIMIZED: u32 = 0;
 const STATE_MINIMIZED: u32 = 1;
+const STATE_ACTIVATED: u32 = 2;
 const STATE_FULLSCREEN: u32 = 3;
 
 /// Which protocol the watch bound — surfaced for the startup log line.
@@ -78,6 +81,7 @@ struct Toplevel {
     fullscreen: bool,
     maximized: bool,
     minimized: bool,
+    activated: bool,
     outputs: HashSet<u32>, // wl_output protocol ids
 }
 
@@ -87,6 +91,7 @@ impl Toplevel {
         self.fullscreen = state_array_has(bytes, STATE_FULLSCREEN);
         self.maximized = state_array_has(bytes, STATE_MAXIMIZED);
         self.minimized = state_array_has(bytes, STATE_MINIMIZED);
+        self.activated = state_array_has(bytes, STATE_ACTIVATED);
     }
 
     /// Does this toplevel hide the wallpaper? Fullscreen always does; a
@@ -131,6 +136,23 @@ impl State {
             }
         }
         hidden
+    }
+
+    /// Connectors of the outputs that the activated, non-minimized toplevel(s) are on.
+    fn focused_connectors(&self) -> HashSet<String> {
+        let mut focused = HashSet::new();
+        for tl in self
+            .toplevels
+            .values()
+            .filter(|t| t.activated && !t.minimized)
+        {
+            for oid in &tl.outputs {
+                if let Some(name) = self.output_names.get(oid) {
+                    focused.insert(name.clone());
+                }
+            }
+        }
+        focused
     }
 }
 
@@ -192,6 +214,13 @@ impl FullscreenWatch {
             return HashSet::new();
         }
         self.state.fullscreen_connectors(pause_on_covered)
+    }
+
+    /// Connectors of the outputs the focused (activated, non-minimized) window is
+    /// on, as of the last [`FullscreenWatch::fullscreen_connectors`] roundtrip.
+    /// Empty when nothing is known to be focused.
+    pub fn focused_connectors(&self) -> HashSet<String> {
+        self.state.focused_connectors()
     }
 
     /// Whether any toplevel is fullscreen, as of the last
@@ -478,5 +507,61 @@ mod tests {
             s.fullscreen_connectors(false),
             HashSet::from(["DP-1".to_string()])
         );
+    }
+
+    #[test]
+    fn set_states_parses_activated() {
+        let mut tl = Toplevel::default();
+        tl.set_states(&packed(&[2]));
+        assert!(tl.activated);
+        tl.set_states(&packed(&[0, 1, 3]));
+        assert!(!tl.activated);
+    }
+
+    #[test]
+    fn focused_connectors_resolve_only_activated_named_outputs() {
+        let mut s = State::default();
+        s.output_names.insert(10, "DP-1".into());
+        s.output_names.insert(11, "HDMI-A-1".into());
+        // Activated on DP-1 and an unnamed output (12) → only DP-1 reported.
+        s.toplevels.insert(
+            1,
+            Toplevel {
+                activated: true,
+                outputs: [10, 12].into_iter().collect(),
+                ..Default::default()
+            },
+        );
+        // Not activated on HDMI-A-1 → not reported.
+        s.toplevels.insert(
+            2,
+            Toplevel {
+                activated: false,
+                outputs: [11].into_iter().collect(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.focused_connectors(), HashSet::from(["DP-1".to_string()]));
+    }
+
+    #[test]
+    fn focused_connectors_skip_minimized_and_empty_when_none_activated() {
+        let mut s = State::default();
+        s.output_names.insert(10, "DP-1".into());
+        s.toplevels.insert(
+            1,
+            Toplevel {
+                activated: true,
+                minimized: true,
+                outputs: [10].into_iter().collect(),
+                ..Default::default()
+            },
+        );
+        // Activated but minimized → nothing focused.
+        assert!(s.focused_connectors().is_empty());
+        // Nothing activated at all → empty.
+        s.toplevels.get_mut(&1).unwrap().minimized = false;
+        s.toplevels.get_mut(&1).unwrap().activated = false;
+        assert!(s.focused_connectors().is_empty());
     }
 }

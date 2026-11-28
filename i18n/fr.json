@@ -698,7 +698,7 @@
   "“{name}” set. Close the window; it keeps playing": "« {name} » défini. Fermez la fenêtre ; la lecture continue",
   "↑↓ navigate · Enter run · Esc close": "↑↓ naviguer · Entrée exécuter · Échap fermer",
   "Pause when an app covers the screen": "Mettre en pause quand une application couvre l’écran",
-  "Pauses when any large window covers 90% of the screen; fullscreen apps always pause": "Met en pause quand une grande fenêtre couvre 90% de l’écran ; les applications en plein écran mettent toujours en pause",
+  "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause": "Met en pause quand des fenêtres couvrent 90% de l’écran, même côte à côte ; les applications en plein écran mettent toujours en pause",
   "Window covers screen": "Fenêtre couvrant l’écran",
   "Performance mode": "Mode performance",
   "Turns off widgets, audio visualiser, hover previews and lowers video quality — for gaming and older PCs": "Désactive les widgets, le visualiseur audio et les aperçus au survol, et réduit la qualité vidéo — pour les jeux et les PC anciens",
@@ -714,8 +714,6 @@
   "Show icon in the system tray": "Afficher l’icône dans la zone de notification",
   "RESUMES AT NEXT LOGIN": "REPREND À LA PROCHAINE CONNEXION",
   "LOCK SCREEN ONLY": "ÉCRAN DE VERROUILLAGE SEULEMENT",
-  "Fresco updated": "Fresco mis à jour",
-  "The latest version was installed. Restart Fresco to apply it.": "La dernière version a été installée. Redémarrez Fresco pour l’appliquer.",
   "Dissolve": "Fondu enchaîné",
   "Wipe": "Balayage",
   "Grow": "Agrandir",
@@ -723,5 +721,7 @@
   "Cross-dissolves from the old wallpaper into the new one.": "Passe en fondu enchaîné de l’ancien fond d’écran au nouveau.",
   "The new wallpaper wipes across the old one.": "Le nouveau fond d’écran balaie l’ancien.",
   "The new wallpaper grows out of a circle in the middle.": "Le nouveau fond d’écran s’étend depuis un cercle au centre.",
-  "The old wallpaper shrinks away into the middle.": "L’ancien fond d’écran se rétracte vers le centre."
+  "The old wallpaper shrinks away into the middle.": "L’ancien fond d’écran se rétracte vers le centre.",
+  "Animate only the active screen": "Animer uniquement l’écran actif",
+  "With several monitors, pauses the wallpaper on every screen except the one you're using": "Avec plusieurs écrans, met en pause le fond d’écran sur tous les écrans sauf celui que vous utilisez"
 }

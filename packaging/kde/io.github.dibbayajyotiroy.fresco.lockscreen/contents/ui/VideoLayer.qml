@@ -46,6 +46,23 @@ Item {
     // two apart via Loader.status vs. this property.
     readonly property bool hasError: player.error !== MediaPlayer.NoError
 
+    // Latches true once this player has media ready, so main.qml can keep the
+    // still image up until then (no black frame while a fresh player starts).
+    // It stays true after pausing, so a paused video is not covered again.
+    property bool started: false
+    readonly property bool mediaReady: player.mediaStatus === MediaPlayer.LoadedMedia
+        || player.mediaStatus === MediaPlayer.BufferingMedia
+        || player.mediaStatus === MediaPlayer.StalledMedia
+        || player.mediaStatus === MediaPlayer.BufferedMedia
+    onMediaReadyChanged: if (mediaReady) started = true
+
+    // Called by main.qml before it unloads this layer. Unloading destroys the
+    // item later, so the stop has to happen explicitly, first.
+    function stopPlayback() {
+        player.stop();
+    }
+    Component.onDestruction: player.stop()
+
     VideoOutput {
         id: videoOutput
         anchors.fill: parent
@@ -70,6 +87,8 @@ Item {
         loops: MediaPlayer.Infinite
         // autoPlay only covers the first load: setSource() on a live player
         // stops it, and the next video stayed black (#63). Start it again.
+        // The source is set once per player now (main.qml makes a fresh layer
+        // for each new VideoPath), so this only covers that first set.
         onSourceChanged: if (!videoLayer.paused) play()
     }
 }

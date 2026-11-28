@@ -49,6 +49,11 @@ Qt's documented mechanism for containing a failed import to just that
 becomes `Loader.Error` and `main.qml` falls back to `StillPath` instead of
 the whole wallpaper failing to load. See "Optional runtime dependency" below.
 
+Each new `VideoPath` gets a fresh `VideoLayer` and `MediaPlayer`: the old layer
+is stopped and unloaded, then a new one is loaded. The video source is never
+swapped on a playing player, which froze plasmashell on KDE. `StillPath` stays
+visible until the new layer reports media ready.
+
 ## Install / upgrade / remove
 
 Plasma wallpaper packages (`KPackageStructure: "Plasma/Wallpaper"`) install

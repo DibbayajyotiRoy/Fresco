@@ -95,9 +95,10 @@ WallpaperItem {
     }
 
     // Each video gets its own VideoLayer (and MediaPlayer). Swapping `source`
-    // on a live, playing QtMultimedia player is what froze plasmashell's
-    // evaluateScript thread on KDE (the desktop-wide freeze until restart), so a
-    // VideoPath change unloads the old layer and loads a fresh one instead.
+    // on a live, playing QtMultimedia player is the suspected cause of a
+    // freeze on every wallpaper change (KDE Plasma Wayland, Qt 6 FFmpeg
+    // backend; unconfirmed on hardware), so a VideoPath change unloads the old
+    // layer and loads a fresh one instead.
     readonly property string wantedVideoPath: root.haveVideo ? root.configuration.VideoPath : ""
     property bool videoActive: false
     // The loaded layer has media ready (see VideoLayer.qml's `started`).

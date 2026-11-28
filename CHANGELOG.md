@@ -6,11 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed
-- **KDE Plasma: switching wallpapers no longer freezes the desktop.** Each video
-  gets a fresh player instead of swapping the file on a playing one.
-
-## [1.1.56] — 2026-11-19
+## [1.1.56] — 2026-11-28
 
 ### Added
 - **Change wallpaper automatically.** Pick how often the wallpaper changes
@@ -35,12 +31,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ship neither. The in-app updater keeps it on the legacy package.
 - **Discord community.** A "Join the Discord community" link in Help &
   feedback, About, the website and the README.
+- **Four new transitions: Dissolve, Wipe, Grow and Shrink.** The first
+  effects that show the old and new wallpaper at the same time; Dissolve is a
+  real cross-dissolve. If an effect can't run, the wallpaper switches plainly
+  instead of going black.
+- **"Animate only the active screen."** With several monitors, every screen
+  except the one with the focused window pauses. Off by default; works on X11,
+  wlroots compositors and COSMIC.
 
 ### Changed
 - **Switching between an image and a video uses the transition on Wayland**
   (#129), instead of cutting straight to the new wallpaper.
 
 ### Fixed
+- **KDE Plasma: switching wallpapers no longer freezes the desktop.** Each
+  video gets a fresh player instead of swapping the file on one that is still
+  playing.
+- **Split windows pause the wallpaper (X11).** With "Pause when an app covers
+  the screen" on, a 50/50 split or several windows that together cover the
+  screen now count as covered, not only one big window.
+- **Tray "Open Fresco" works under Flatpak.**
 - **Smooth playback on high-refresh monitors (144–300 Hz)** (#132). Muted video
   wallpapers (the default) forced mpv's `display-resample` sync, which gives an
   uneven frame cadence on 144 Hz+ panels and looked like stop-motion at 30/60

@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **KDE Plasma: switching wallpapers no longer freezes the desktop.** Each video
+  gets a fresh player instead of swapping the file on a playing one.
+
 ## [1.1.56] — 2026-11-19
 
 ### Added

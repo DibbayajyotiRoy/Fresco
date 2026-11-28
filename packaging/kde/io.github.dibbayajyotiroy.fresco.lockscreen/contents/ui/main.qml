@@ -77,9 +77,11 @@ WallpaperItem {
     Image {
         id: stillImage
         anchors.fill: parent
-        // Shown whenever video isn't the thing on screen right now: either
-        // there is no (usable) video at all, or it errored out.
-        visible: (!root.haveVideo || root.videoFailed) && root.haveStill && status === Image.Ready
+        // Shown whenever video isn't the thing on screen right now: there is
+        // no (usable) video at all, it errored out, or the current video
+        // layer has not got media ready yet (so the switch shows the still,
+        // not black). Once started, pausing does not bring the still back.
+        visible: (!root.haveVideo || root.videoFailed || !root.videoShowing) && root.haveStill && status === Image.Ready
         source: root.haveStill ? Qt.resolvedUrl(root.configuration.StillPath) : ""
         fillMode: root.mediaFillMode
         asynchronous: true // decode off the UI thread; the greeter must stay responsive to keypresses
@@ -91,6 +93,30 @@ WallpaperItem {
         mipmap: true
         cache: false // StillPath can be repointed by Fresco; never hold on to a stale decode
     }
+
+    // Each video gets its own VideoLayer (and MediaPlayer). Swapping `source`
+    // on a live, playing QtMultimedia player is what froze plasmashell's
+    // evaluateScript thread on KDE (the desktop-wide freeze until restart), so a
+    // VideoPath change unloads the old layer and loads a fresh one instead.
+    readonly property string wantedVideoPath: root.haveVideo ? root.configuration.VideoPath : ""
+    property bool videoActive: false
+    // The loaded layer has media ready (see VideoLayer.qml's `started`).
+    readonly property bool videoShowing: videoLoader.item !== null && videoLoader.item.started
+
+    // Stop the old player, unload it, then load the new one on the next turn.
+    // Only runs when wantedVideoPath actually changes (a same-value write
+    // from the daemon does not fire this).
+    function reloadVideo() {
+        if (videoLoader.item !== null) {
+            videoLoader.item.stopPlayback();
+        }
+        root.videoActive = false;
+        Qt.callLater(function () {
+            root.videoActive = root.wantedVideoPath !== "";
+        });
+    }
+    onWantedVideoPathChanged: reloadVideo()
+    Component.onCompleted: reloadVideo()
 
     Loader {
         id: videoLoader
@@ -105,8 +131,11 @@ WallpaperItem {
         // VideoLayer.qml its own document with its own import resolution:
         // if it fails, only this Loader's `status` becomes Loader.Error and
         // `item` stays null, and everything else below keeps working.
-        source: root.haveVideo ? "VideoLayer.qml" : ""
-        visible: status === Loader.Ready && !root.videoFailed
+        active: root.videoActive
+        source: "VideoLayer.qml"
+        // Hidden until the new player has media ready, so the still image
+        // underneath stays up through the switch instead of a black frame.
+        visible: root.videoShowing && !root.videoFailed
     }
 
     // Loader.source (unlike Loader.sourceComponent) has no inline syntax
@@ -114,7 +143,8 @@ WallpaperItem {
     // pushed in with a Binding instead. Guarded by `when` so it only
     // applies once VideoLayer.qml has actually finished loading -- setting
     // a property on a still-null `item` would otherwise be a silent no-op
-    // the first time this becomes true.
+    // the first time this becomes true. A fresh item (after reloadVideo)
+    // goes through the same null -> Ready transition, so these re-apply.
     Binding {
         target: videoLoader.item
         property: "videoSource"

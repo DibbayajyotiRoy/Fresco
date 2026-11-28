@@ -1,0 +1,62 @@
+name: Landing (Cloudflare)
+
+# The landing site runs as the Cloudflare Worker `fresco` (OpenNext, see
+# landing/wrangler.jsonc). Pull requests get a build check; a push to main
+# deploys with wrangler. Replaces the Vercel GitHub App checks.
+#
+# Repo secrets:
+#   CLOUDFLARE_API_TOKEN   token from the "Edit Cloudflare Workers" template
+#   CLOUDFLARE_ACCOUNT_ID  the account that owns the `fresco` Worker
+#   SUPABASE_URL / SUPABASE_ANON_KEY  public aggregate stats (lib/cohort.ts),
+#     needed at build time because the home page is prerendered with them.
+#     The Worker has its own copies as wrangler secrets for revalidation.
+on:
+  pull_request:
+    paths: ["landing/**", ".github/workflows/landing-cloudflare.yml"]
+  push:
+    branches: [main]
+    paths: ["landing/**", ".github/workflows/landing-cloudflare.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: landing-cloudflare-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: landing
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: landing/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm exec tsc --noEmit
+
+      - name: Build (OpenNext for Cloudflare Workers)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: pnpm exec opennextjs-cloudflare build
+
+      - name: Deploy to Cloudflare Workers
+        if: github.event_name != 'pull_request'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm exec opennextjs-cloudflare deploy

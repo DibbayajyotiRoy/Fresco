@@ -698,7 +698,7 @@
   "“{name}” set. Close the window; it keeps playing": "«{name}» установлено. Закройте окно — воспроизведение продолжится",
   "↑↓ navigate · Enter run · Esc close": "↑↓ — навигация · Enter — выполнить · Esc — закрыть",
   "Pause when an app covers the screen": "Пауза, когда приложение закрывает экран",
-  "Pauses when any large window covers 90% of the screen; fullscreen apps always pause": "Ставит паузу, когда любое большое окно закрывает 90% экрана; полноэкранные приложения всегда ставят паузу",
+  "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause": "Ставит паузу, когда окна закрывают 90% экрана, даже при разделении окон рядом; полноэкранные приложения всегда ставят паузу",
   "Window covers screen": "Окно закрывает экран",
   "Performance mode": "Режим производительности",
   "Turns off widgets, audio visualiser, hover previews and lowers video quality — for gaming and older PCs": "Отключает виджеты, аудиовизуализацию и предпросмотр при наведении и снижает качество видео — для игр и старых ПК",
@@ -723,5 +723,7 @@
   "Cross-dissolves from the old wallpaper into the new one.": "Плавно переходит от старых обоев к новым.",
   "The new wallpaper wipes across the old one.": "Новые обои выезжают поверх старых.",
   "The new wallpaper grows out of a circle in the middle.": "Новые обои разрастаются из круга в центре.",
-  "The old wallpaper shrinks away into the middle.": "Старые обои сжимаются к центру и исчезают."
+  "The old wallpaper shrinks away into the middle.": "Старые обои сжимаются к центру и исчезают.",
+  "Animate only the active screen": "Анимировать только активный экран",
+  "With several monitors, pauses the wallpaper on every screen except the one you're using": "При нескольких мониторах ставит обои на паузу на всех экранах, кроме того, которым вы пользуетесь"
 }

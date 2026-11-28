@@ -698,7 +698,7 @@
   "“{name}” set. Close the window; it keeps playing": "تم تعيين “{name}”. أغلق النافذة؛ سيستمر التشغيل",
   "↑↓ navigate · Enter run · Esc close": "↑↓ تنقّل · Enter تشغيل · Esc إغلاق",
   "Pause when an app covers the screen": "إيقاف مؤقت عند تغطية أي تطبيق للشاشة",
-  "Pauses when any large window covers 90% of the screen; fullscreen apps always pause": "يتوقف مؤقتًا عندما تغطي أي نافذة كبيرة 90% من الشاشة؛ وتتوقف تطبيقات ملء الشاشة مؤقتًا دائمًا",
+  "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause": "يتوقف مؤقتًا عندما تغطي النوافذ 90% من الشاشة، حتى عند تقسيمها جنبًا إلى جنب؛ وتتوقف تطبيقات ملء الشاشة مؤقتًا دائمًا",
   "Window covers screen": "نافذة تغطي الشاشة",
   "Performance mode": "وضع الأداء",
   "Turns off widgets, audio visualiser, hover previews and lowers video quality — for gaming and older PCs": "يوقف الأدوات ومرئيات الصوت ومعاينات التمرير ويخفّض جودة الفيديو — للألعاب والأجهزة القديمة",
@@ -723,5 +723,7 @@
   "Cross-dissolves from the old wallpaper into the new one.": "ينتقل تدريجيًا من الخلفية القديمة إلى الجديدة.",
   "The new wallpaper wipes across the old one.": "تمسح الخلفية الجديدة الخلفية القديمة.",
   "The new wallpaper grows out of a circle in the middle.": "تتمدد الخلفية الجديدة من دائرة في المنتصف.",
-  "The old wallpaper shrinks away into the middle.": "تتقلص الخلفية القديمة نحو المنتصف."
+  "The old wallpaper shrinks away into the middle.": "تتقلص الخلفية القديمة نحو المنتصف.",
+  "Animate only the active screen": "تشغيل الحركة للشاشة النشطة فقط",
+  "With several monitors, pauses the wallpaper on every screen except the one you're using": "مع عدة شاشات، يوقف الخلفية على كل شاشة باستثناء الشاشة التي تستخدمها"
 }

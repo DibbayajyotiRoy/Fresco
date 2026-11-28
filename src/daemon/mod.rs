@@ -221,6 +221,7 @@ fn adopt_pause_flags(cached: &mut Config, fresh: &Config) -> (bool, bool) {
     );
     cached.pause_on_battery = fresh.pause_on_battery;
     cached.pause_on_covered = fresh.pause_on_covered;
+    cached.pause_other_monitors = fresh.pause_other_monitors;
     cached.auto_cycle = fresh.auto_cycle.clone();
     changed
 }
@@ -1981,13 +1982,31 @@ impl Daemon {
         if self.renderers.is_empty() {
             return; // lock-screen-only (or Plasma): nothing here to pause
         }
-        let covered = x11_fullscreen::covered_connectors(
+        let mut covered = x11_fullscreen::covered_connectors(
             &self.conn,
             self.screen().root,
             &self.atoms,
             &self.monitors,
             self.config.effective_pause_on_covered(),
         );
+        // Only one screen animates: everything but the focused screen pauses.
+        // An unknown focus pauses nothing.
+        if self.config.pause_other_monitors && self.monitors.len() > 1 {
+            if let Some(active) = x11_fullscreen::active_connector(
+                &self.conn,
+                self.screen().root,
+                &self.atoms,
+                &self.monitors,
+            ) {
+                for m in &self.monitors {
+                    if m.connector != active {
+                        covered
+                            .entry(m.connector.clone())
+                            .or_insert_with(|| "not the active screen".to_string());
+                    }
+                }
+            }
+        }
         if covered != self.fullscreen_covered {
             for (c, what) in &covered {
                 if !self.fullscreen_covered.contains_key(c) {
@@ -4030,7 +4049,18 @@ fn run_wayland_layershell() -> Result<()> {
         if let Some(w) = fs_watch.as_mut().filter(|_| !outputs.is_empty()) {
             if now.duration_since(last_fs_poll) >= FS_POLL {
                 last_fs_poll = now;
-                let now_hidden = w.fullscreen_connectors(config.effective_pause_on_covered());
+                let mut now_hidden = w.fullscreen_connectors(config.effective_pause_on_covered());
+                // Only the output with the focused toplevel animates.
+                if config.pause_other_monitors && outputs.len() > 1 {
+                    let focused = w.focused_connectors();
+                    if !focused.is_empty() {
+                        for name in outputs.keys() {
+                            if !focused.contains(name) {
+                                now_hidden.insert(name.clone());
+                            }
+                        }
+                    }
+                }
                 if now_hidden != hidden {
                     // The Wayland twin of the X11 loop's "detected"/"cleared"
                     // lines: a covered output pauses and takes no widget

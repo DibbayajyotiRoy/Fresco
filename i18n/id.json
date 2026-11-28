@@ -698,7 +698,7 @@
   "“{name}” set. Close the window; it keeps playing": "“{name}” diterapkan. Tutup jendela; wallpaper akan terus diputar",
   "↑↓ navigate · Enter run · Esc close": "↑↓ navigasi · Enter jalankan · Esc tutup",
   "Pause when an app covers the screen": "Jeda saat aplikasi menutupi layar",
-  "Pauses when any large window covers 90% of the screen; fullscreen apps always pause": "Menjeda saat jendela besar apa pun menutupi 90% layar; aplikasi layar penuh selalu menjeda",
+  "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause": "Menjeda saat jendela menutupi 90% layar, termasuk yang dibagi berdampingan; aplikasi layar penuh selalu menjeda",
   "Window covers screen": "Jendela menutupi layar",
   "Performance mode": "Mode performa",
   "Turns off widgets, audio visualiser, hover previews and lowers video quality — for gaming and older PCs": "Menonaktifkan widget, visualizer audio, dan pratinjau saat kursor diarahkan, serta menurunkan kualitas video — untuk gaming dan PC lama",
@@ -723,5 +723,7 @@
   "Cross-dissolves from the old wallpaper into the new one.": "Memudar silang dari wallpaper lama ke wallpaper baru.",
   "The new wallpaper wipes across the old one.": "Wallpaper baru menyapu wallpaper lama.",
   "The new wallpaper grows out of a circle in the middle.": "Wallpaper baru membesar dari lingkaran di tengah.",
-  "The old wallpaper shrinks away into the middle.": "Wallpaper lama mengecil dan menghilang ke tengah."
+  "The old wallpaper shrinks away into the middle.": "Wallpaper lama mengecil dan menghilang ke tengah.",
+  "Animate only the active screen": "Animasikan hanya layar yang aktif",
+  "With several monitors, pauses the wallpaper on every screen except the one you're using": "Dengan beberapa monitor, menjeda wallpaper di semua layar kecuali yang sedang Anda gunakan"
 }

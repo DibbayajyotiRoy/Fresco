@@ -698,7 +698,7 @@
   "“{name}” set. Close the window; it keeps playing": "“{name}” definido. Feche a janela; a reprodução continua",
   "↑↓ navigate · Enter run · Esc close": "↑↓ navegar · Enter executar · Esc fechar",
   "Pause when an app covers the screen": "Pausar quando um app cobrir a tela",
-  "Pauses when any large window covers 90% of the screen; fullscreen apps always pause": "Pausa quando qualquer janela grande cobre 90% da tela; apps em tela cheia sempre pausam",
+  "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause": "Pausa quando janelas cobrem 90% da tela, mesmo lado a lado; apps em tela cheia sempre pausam",
   "Window covers screen": "Janela cobrindo a tela",
   "Performance mode": "Modo de desempenho",
   "Turns off widgets, audio visualiser, hover previews and lowers video quality — for gaming and older PCs": "Desativa widgets, visualizador de áudio e pré-visualizações ao passar o mouse, e reduz a qualidade do vídeo — para jogos e PCs mais antigos",
@@ -723,5 +723,7 @@
   "Cross-dissolves from the old wallpaper into the new one.": "Transita suavemente do papel de parede antigo para o novo.",
   "The new wallpaper wipes across the old one.": "O novo papel de parede varre o antigo.",
   "The new wallpaper grows out of a circle in the middle.": "O novo papel de parede se expande a partir de um círculo no centro.",
-  "The old wallpaper shrinks away into the middle.": "O papel de parede antigo encolhe em direção ao centro."
+  "The old wallpaper shrinks away into the middle.": "O papel de parede antigo encolhe em direção ao centro.",
+  "Animate only the active screen": "Animar só a tela ativa",
+  "With several monitors, pauses the wallpaper on every screen except the one you're using": "Com vários monitores, pausa o papel de parede em todas as telas, exceto na que você está usando"
 }

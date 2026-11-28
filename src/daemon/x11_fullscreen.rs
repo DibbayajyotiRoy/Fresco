@@ -5,7 +5,8 @@
 //! plus each client's `_NET_WM_STATE` and `_NET_WM_WINDOW_TYPE`, and reports
 //! which monitors are covered by a viewable fullscreen or maximized window
 //! (always), or — when `pause_on_covered` is enabled — by any other large
-//! window overlapping at least 90% of the monitor. Deliberately POLLED on the
+//! window — or several windows together — overlapping at least 90% of the
+//! monitor. Deliberately POLLED on the
 //! daemon's 2s cadence, never event-driven
 //! — reacting to X events is how the historical ConfigureNotify storm froze
 //! laptops (see the note in `Daemon::run`).
@@ -28,9 +29,10 @@ use super::x11win::Atoms;
 ///
 /// Fullscreen and maximized windows always count. When `pause_on_covered` is
 /// `true`, any other viewable, non-minimized, non-skip-taskbar window whose
-/// geometry overlaps at least 90% of a monitor also counts. Desktop, dock and
-/// skip-pager windows are ignored so the desktop background itself never
-/// triggers a pause.
+/// geometry overlaps at least 90% of a monitor also counts, and so do several
+/// such windows together when their union covers at least 90% of it. Desktop,
+/// dock and skip-pager windows are ignored so the desktop background itself
+/// never triggers a pause.
 pub fn covered_connectors<C: Connection>(
     conn: &C,
     root: Window,
@@ -39,6 +41,8 @@ pub fn covered_connectors<C: Connection>(
     pause_on_covered: bool,
 ) -> HashMap<String, String> {
     let mut covered = HashMap::new();
+    // Absolute rects (x0, y0, x1, y1) of counted windows, for the union check.
+    let mut others: Vec<((i64, i64, i64, i64), String)> = Vec::new();
     let Ok(list) = conn
         .get_property(
             false,
@@ -106,6 +110,11 @@ pub fn covered_connectors<C: Connection>(
             continue;
         };
         let title = window_title(conn, win, atoms);
+        if pause_on_covered {
+            let (x0, y0) = (i64::from(x), i64::from(y));
+            let rect = (x0, y0, x0 + i64::from(w), y0 + i64::from(h));
+            others.push((rect, title.clone()));
+        }
 
         // Overlap threshold: 0.9 when covered mode is enabled, 0.5 otherwise.
         // Fullscreen windows match the monitor exactly, so 0.9 is still met.
@@ -129,7 +138,99 @@ pub fn covered_connectors<C: Connection>(
             }
         }
     }
+
+    // Several windows together (two halves, or a 50/50 split with a panel strip).
+    // Monitors already covered by one window are skipped.
+    if pause_on_covered {
+        for m in monitors {
+            if covered.contains_key(&m.connector) {
+                continue;
+            }
+            let hits: Vec<((i64, i64, i64, i64), &String)> = others
+                .iter()
+                .filter_map(|(r, t)| clip_rect(*r, m).map(|c| (c, t)))
+                .collect();
+            let rects: Vec<(i64, i64, i64, i64)> = hits.iter().map(|(c, _)| *c).collect();
+            let marea = i64::from(m.width) * i64::from(m.height);
+            // Integer 90% check, same style as `overlap_at_least`.
+            if !hits.is_empty() && union_area(&rects) * 10 >= marea * 9 {
+                let titles: Vec<&String> = hits.iter().take(3).map(|(_, t)| *t).collect();
+                covered.insert(
+                    m.connector.clone(),
+                    format!("{} windows together ({titles:?})", hits.len()),
+                );
+            }
+        }
+    }
     covered
+}
+
+/// The connector of the monitor the user is working on: the monitor holding
+/// the focused window (`_NET_ACTIVE_WINDOW`), falling back to the monitor under
+/// the pointer when no usable window is focused (desktop focused, or no WM).
+///
+/// The focused window beats the pointer: the movie being watched is focused
+/// even when the mouse is parked on another screen. `None` if neither resolves,
+/// so callers never pause everything on an unknown focus.
+pub fn active_connector<C: Connection>(
+    conn: &C,
+    root: Window,
+    atoms: &Atoms,
+    monitors: &[Monitor],
+) -> Option<String> {
+    if let Some(win) = active_window(conn, root, atoms) {
+        let types = window_type(conn, win, atoms).unwrap_or_default();
+        let is_desktop_or_dock = types.contains(&atoms._NET_WM_WINDOW_TYPE_DESKTOP)
+            || types.contains(&atoms._NET_WM_WINDOW_TYPE_DOCK);
+        let viewable = conn
+            .get_window_attributes(win)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|a| a.map_state == MapState::VIEWABLE)
+            .unwrap_or(false);
+        if viewable && !is_desktop_or_dock && !wm_class_is_fresco(conn, win, atoms) {
+            if let Some((x, y, w, h)) = absolute_geometry(conn, root, win) {
+                if let Some(c) = largest_overlap(x, y, w, h, monitors) {
+                    return Some(c);
+                }
+            }
+        }
+    }
+    let p = conn.query_pointer(root).ok()?.reply().ok()?;
+    let (px, py) = (i32::from(p.root_x), i32::from(p.root_y));
+    monitors
+        .iter()
+        .find(|m| {
+            let (mx, my) = (i32::from(m.x), i32::from(m.y));
+            px >= mx
+                && px < mx + i32::from(m.width)
+                && py >= my
+                && py < my + i32::from(m.height)
+        })
+        .map(|m| m.connector.clone())
+}
+
+/// `_NET_ACTIVE_WINDOW` on the root, or `None` when unset (0) or absent.
+fn active_window<C: Connection>(conn: &C, root: Window, atoms: &Atoms) -> Option<Window> {
+    let reply = conn
+        .get_property(false, root, atoms._NET_ACTIVE_WINDOW, AtomEnum::WINDOW, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?;
+    let win = reply.value32()?.next();
+    win.filter(|&w| w != 0)
+}
+
+/// Connector of the monitor with the largest overlap with the rect, if any overlap.
+fn largest_overlap(x: i32, y: i32, w: u32, h: u32, monitors: &[Monitor]) -> Option<String> {
+    let mut best: Option<(i64, &Monitor)> = None;
+    for m in monitors {
+        let a = overlap_area(x, y, w, h, m);
+        if a > 0 && best.is_none_or(|(b, _)| a > b) {
+            best = Some((a, m));
+        }
+    }
+    best.map(|(_, m)| m.connector.clone())
 }
 
 /// True when the window's `WM_CLASS` names Fresco's own wallpaper windows.
@@ -190,22 +291,65 @@ fn absolute_geometry<C: Connection>(
     ))
 }
 
-/// True when the window rect covers at least `threshold` of the monitor's area.
-/// `threshold` is a ratio in the range [0, 1] (e.g. 0.9 for 90%).
-fn overlap_at_least(x: i32, y: i32, w: u32, h: u32, m: &Monitor, threshold: f64) -> bool {
+/// Area of the window rect inside the monitor, 0 when they do not overlap.
+fn overlap_area(x: i32, y: i32, w: u32, h: u32, m: &Monitor) -> i64 {
     let (mx, my) = (i32::from(m.x), i32::from(m.y));
     let (mw, mh) = (i32::from(m.width), i32::from(m.height));
     let ix = (x + w as i32).min(mx + mw) - x.max(mx);
     let iy = (y + h as i32).min(my + mh) - y.max(my);
     if ix <= 0 || iy <= 0 {
-        return false;
+        return 0;
     }
-    let inter = i64::from(ix) * i64::from(iy);
-    let marea = i64::from(mw) * i64::from(mh);
+    i64::from(ix) * i64::from(iy)
+}
+
+/// True when the window rect covers at least `threshold` of the monitor's area.
+/// `threshold` is a ratio in the range [0, 1] (e.g. 0.9 for 90%).
+fn overlap_at_least(x: i32, y: i32, w: u32, h: u32, m: &Monitor, threshold: f64) -> bool {
+    let inter = overlap_area(x, y, w, h, m);
+    let marea = i64::from(m.width) * i64::from(m.height);
     // Integer-scaled comparison avoids floating-point drift.
     let scale = 1000i64;
     let num = (threshold * scale as f64).round() as i64;
     inter * scale >= marea * num
+}
+
+/// `r` (x0, y0, x1, y1) clipped to the monitor, or `None` when nothing is left.
+fn clip_rect(r: (i64, i64, i64, i64), m: &Monitor) -> Option<(i64, i64, i64, i64)> {
+    let (mx0, my0) = (i64::from(m.x), i64::from(m.y));
+    let c = (
+        r.0.max(mx0),
+        r.1.max(my0),
+        r.2.min(mx0 + i64::from(m.width)),
+        r.3.min(my0 + i64::from(m.height)),
+    );
+    (c.0 < c.2 && c.1 < c.3).then_some(c)
+}
+
+/// Area of the union of half-open (x0, y0, x1, y1) rects, by coordinate
+/// compression: every grid cell between sorted unique xs and ys counts once if
+/// any rect contains it. O(n^3) in the rect count; n is the visible window
+/// count (tens), so that is fine on the 2s poll.
+fn union_area(rects: &[(i64, i64, i64, i64)]) -> i64 {
+    let mut xs: Vec<i64> = rects.iter().flat_map(|r| [r.0, r.2]).collect();
+    let mut ys: Vec<i64> = rects.iter().flat_map(|r| [r.1, r.3]).collect();
+    xs.sort_unstable();
+    xs.dedup();
+    ys.sort_unstable();
+    ys.dedup();
+    let mut area = 0;
+    for xw in xs.windows(2) {
+        for yw in ys.windows(2) {
+            let (cx0, cx1, cy0, cy1) = (xw[0], xw[1], yw[0], yw[1]);
+            if rects
+                .iter()
+                .any(|r| r.0 <= cx0 && cx1 <= r.2 && r.1 <= cy0 && cy1 <= r.3)
+            {
+                area += (cx1 - cx0) * (cy1 - cy0);
+            }
+        }
+    }
+    area
 }
 
 #[cfg(test)]
@@ -640,5 +784,45 @@ mod tests {
         )
         .unwrap();
         conn.sync().unwrap();
+    }
+
+    /// Same 90% rule the covered check applies to a set of absolute rects.
+    fn union_covers(rects: &[(i64, i64, i64, i64)], m: &Monitor) -> bool {
+        let clipped: Vec<_> = rects.iter().filter_map(|r| clip_rect(*r, m)).collect();
+        let marea = i64::from(m.width) * i64::from(m.height);
+        union_area(&clipped) * 10 >= marea * 9
+    }
+
+    #[test]
+    fn union_of_several_windows() {
+        let m = mon("A", 0, 0, 1920, 1080);
+        // Two side-by-side halves cover the whole monitor.
+        let halves = [(0, 0, 960, 1080), (960, 0, 1920, 1080)];
+        assert_eq!(union_area(&halves), 1920 * 1080);
+        assert!(union_covers(&halves, &m));
+
+        // 50/50 split with a 30px panel strip at the top: 97%, still covered.
+        let split_gap = [(0, 30, 960, 1080), (960, 30, 1920, 1080)];
+        assert_eq!(union_area(&split_gap), 1920 * 1050);
+        assert!(union_covers(&split_gap, &m));
+
+        // Two quarter windows (diagonal) only cover 50%.
+        let quarters = [(0, 0, 960, 540), (960, 540, 1920, 1080)];
+        assert!(!union_covers(&quarters, &m));
+
+        // Overlapping rects are not double-counted.
+        let overlap = [(0, 0, 1000, 1080), (500, 0, 1920, 1080)];
+        assert_eq!(union_area(&overlap), 1920 * 1080);
+        assert_eq!(union_area(&[(0, 0, 10, 10), (0, 0, 10, 10)]), 100);
+
+        assert_eq!(union_area(&[]), 0);
+    }
+
+    #[test]
+    fn clip_keeps_only_the_monitor_part() {
+        let b = mon("B", 1920, 0, 1920, 1080);
+        // A window straddling the boundary counts only its half on B.
+        assert_eq!(clip_rect((1000, 0, 2500, 500), &b), Some((1920, 0, 2500, 500)));
+        assert_eq!(clip_rect((0, 0, 1920, 1080), &b), None);
     }
 }

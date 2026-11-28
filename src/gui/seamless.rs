@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use super::library::library_dir;
-use super::preview_proxy::{command_line, in_path, nice_available};
+use super::preview_proxy::{command_line, nice_available};
 
 /// Length of the crossfade at the loop point, in seconds.
 pub const CROSSFADE_S: f64 = 1.0;
@@ -36,7 +36,7 @@ pub const CROSSFADE_S: f64 = 1.0;
 /// without them.
 pub fn available() -> bool {
     static OK: OnceLock<bool> = OnceLock::new();
-    *OK.get_or_init(|| in_path("ffmpeg") && in_path("ffprobe"))
+    *OK.get_or_init(|| crate::cli::which("ffmpeg") && crate::cli::which("ffprobe"))
 }
 
 /// Where seamless copies live: `<library>/seamless/`.

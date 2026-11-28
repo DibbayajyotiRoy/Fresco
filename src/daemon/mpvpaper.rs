@@ -764,6 +764,56 @@ impl WaylandPlayer {
         }
     }
 
+    /// Show the outgoing frame and xfade `next` in over it, for `secs`.
+    ///
+    /// The screenshot is taken synchronously so a failure is reported here,
+    /// before anything is swapped. The xfade rides on `loadfile`'s per-file
+    /// options rather than the global `vf`, so the new file arrives already
+    /// filtered and the swap itself is never seen. `settle` lifts the filter.
+    pub fn reveal(&self, next: &Path, effect: &str, secs: f64) -> bool {
+        // Next to the socket, so it lives and dies with the renderer's runtime
+        // state; the stale file goes first so a failed screenshot can't pass
+        // off last transition's frame as this one.
+        // JPEG: mpv encodes it several times faster than PNG, and the reply
+        // has a 500ms timeout while the frame is only on screen for 0.8s.
+        let shot = self.socket_path.with_extension("jpg");
+        std::fs::remove_file(&shot).ok();
+        let taken = {
+            let mut inner = self.inner.borrow_mut();
+            inner.ipc.command(&[
+                json!("screenshot-to-file"),
+                json!(shot.to_string_lossy().as_ref()),
+                json!("video"),
+            ])
+        };
+        let shot_ok = matches!(taken, Ok(v) if v["error"] == "success")
+            && std::fs::metadata(&shot).is_ok_and(|m| m.len() > 0);
+        if !shot_ok {
+            return false;
+        }
+        let Some((w, h)) = self.osd_size() else {
+            return false;
+        };
+        let Some(graph) = crate::daemon::transition::reveal_graph(&shot, effect, secs, w, h) else {
+            return false;
+        };
+        let vf = format!("vf=%{}%{}", graph.len(), graph);
+        // Bound first: matching on the borrow would keep it alive into
+        // `load_path`, which borrows the same cell again and would panic.
+        let loaded = self.inner.borrow_mut().ipc.command(&[
+            json!("loadfile"),
+            json!(next.to_string_lossy().as_ref()),
+            json!("replace"),
+            json!(vf),
+        ]);
+        if !matches!(loaded, Ok(v) if v["error"] == "success") {
+            // The swap is still wanted even if the filter was refused; the
+            // lift that `settle` sends later is harmless on a clean player.
+            self.load_path(next);
+        }
+        true
+    }
+
     /// Draw an ASS overlay on the OSD layer; empty `ass` clears it.
     ///
     /// Mirrors [`super::mpv::player::Player::set_overlay`] exactly — same
@@ -993,7 +1043,7 @@ impl Drop for WaylandPlayer {
 }
 
 /// Make a connector name safe for a socket filename ("DP-1" → "DP-1").
-fn sanitize(connector: &str) -> String {
+pub(crate) fn sanitize(connector: &str) -> String {
     connector
         .chars()
         .map(|c| {
@@ -1214,7 +1264,6 @@ impl MpvIpc {
     }
 
     /// Read a property as a string (numbers/bools stringified); None on error.
-    #[cfg_attr(not(test), allow(dead_code))] // only the tests exercise `get` directly today
     pub(super) fn get(&mut self, name: &str) -> Option<String> {
         let v = self.command(&[json!("get_property"), json!(name)]).ok()?;
         match v.get("data")? {
@@ -1629,17 +1678,11 @@ mod tests {
         assert_eq!(ExitDetail::of(&e), Some(d));
     }
 
-    fn have(bin: &str) -> bool {
-        std::env::var("PATH")
-            .map(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
-            .unwrap_or(false)
-    }
-
     /// Drives the exact IPC commands `WaylandPlayer` sends against a real mpv
     /// (mpvpaper embeds the same mpv). Proves the steering client end-to-end.
     #[test]
     fn ipc_steers_real_mpv() {
-        if !have("mpv") {
+        if !crate::cli::which("mpv") {
             eprintln!("skip ipc_steers_real_mpv: mpv not installed");
             return;
         }
@@ -1799,7 +1842,7 @@ exec mpv --idle=yes --vo=null --ao=null --no-config --no-terminal --really-quiet
         let _ = std::fs::remove_file(&dying);
 
         // T6: detect the backend dying. Needs mpv (the engine mpvpaper wraps).
-        if !have("mpv") {
+        if !crate::cli::which("mpv") {
             eprintln!("skip T6 death-detection: mpv not installed");
             std::env::remove_var("FRESCO_MPVPAPER");
             return;

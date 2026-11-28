@@ -570,25 +570,13 @@ fn sh_quote(s: &str) -> String {
     out
 }
 
-/// Mirrors `daemon::mpvpaper::sanitize` (private to that module): make a
-/// connector name safe to use verbatim in a filename.
-fn sanitize_connector(connector: &str) -> String {
-    connector
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 /// The mpv IPC socket path for one output's background renderer, reported
 /// back to the daemon as a [`LockSocket`].
 fn lock_socket_path(runtime_dir: &Path, connector: &str) -> PathBuf {
-    runtime_dir.join(format!("lock-{}.sock", sanitize_connector(connector)))
+    runtime_dir.join(format!(
+        "lock-{}.sock",
+        crate::daemon::mpvpaper::sanitize(connector)
+    ))
 }
 
 // ── styling ──────────────────────────────────────────────────────────────────
@@ -986,16 +974,14 @@ mod tests {
         );
     }
 
-    // -- sanitize_connector / lock_socket_path -----------------------------------
+    // -- sanitize (via mpvpaper) / lock_socket_path -------------------------------
 
     #[test]
-    fn sanitize_connector_keeps_alnum_dash_underscore_only() {
-        assert_eq!(sanitize_connector("DP-1"), "DP-1");
-        assert_eq!(sanitize_connector("HDMI-A-1"), "HDMI-A-1");
-        assert_eq!(
-            sanitize_connector("weird name/with:chars"),
-            "weird_name_with_chars"
-        );
+    fn sanitize_keeps_alnum_dash_underscore_only() {
+        use crate::daemon::mpvpaper::sanitize;
+        assert_eq!(sanitize("DP-1"), "DP-1");
+        assert_eq!(sanitize("HDMI-A-1"), "HDMI-A-1");
+        assert_eq!(sanitize("weird name/with:chars"), "weird_name_with_chars");
     }
 
     #[test]

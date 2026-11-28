@@ -105,6 +105,40 @@ fn auto_cycle_due(
     }
 }
 
+/// The due → next → log → assign step shared by the X11, Wayland and GNOME
+/// static-frame auto-cycle loops. Returns `true` when `config.wallpaper` was
+/// switched; each caller then applies it to its own hosts.
+fn advance_auto_cycle(
+    config: &mut Config,
+    last_cycle: &mut Option<Instant>,
+    now: Instant,
+    blocked: bool,
+) -> bool {
+    if !auto_cycle_due(&config.auto_cycle, last_cycle, now, blocked || !config.enabled) {
+        return false;
+    }
+    let current = config.wallpaper.clone();
+    let Some(next) = auto_cycle_next(config, &current) else {
+        return false;
+    };
+    if let Some(path) = next.effective_path() {
+        log::info!("auto-cycle: switching to {}", path.display());
+    } else {
+        log::info!("auto-cycle: switching wallpaper");
+    }
+    config.wallpaper = next;
+    true
+}
+
+/// The four still-frame/desktop hosts that mirror the default wallpaper, in the
+/// order they must be applied.
+fn apply_desktop_hosts(config: &Config) {
+    overview::apply(&config.wallpaper);
+    cosmic_bg::apply(config);
+    dde_lock::apply(config);
+    kde_desktop::apply(config);
+}
+
 const TICK: Duration = Duration::from_millis(100);
 
 /// Floor on a widget-clamped wait, so a widget that reports itself permanently
@@ -726,6 +760,14 @@ impl PlayerHandle {
             PlayerHandle::Wayland(p) => p.set_blur(sigma),
         }
     }
+    /// Screenshot the current frame and xfade `next` in over it. See
+    /// [`crate::daemon::transition::Surface::reveal`].
+    fn reveal(&self, next: &std::path::Path, effect: &str, secs: f64) -> bool {
+        match self {
+            PlayerHandle::X11(p) => p.reveal(next, effect, secs),
+            PlayerHandle::Wayland(p) => p.reveal(next, effect, secs),
+        }
+    }
 
     fn set_gamma(&self, gamma: i32) {
         match self {
@@ -762,7 +804,6 @@ impl PlayerHandle {
     /// standing example of a handle method that quietly does nothing on one
     /// backend; a widget that rendered only on Wayland would be that bug where
     /// users can see it.
-    #[allow(dead_code)] // wired up by the widget runtime (docs/WIDGETS_ROADMAP.md W1)
     fn set_overlay(&self, id: u32, ass: &str, res_x: u32, res_y: u32) {
         match self {
             PlayerHandle::X11(p) => p.set_overlay(id, ass, res_x, res_y),
@@ -771,14 +812,13 @@ impl PlayerHandle {
     }
     /// Place a raw BGRA bitmap over the wallpaper (the album-art disc).
     /// Symmetric across backends for the same reason as `set_overlay`.
-    #[allow(dead_code, clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn overlay_add(&self, id: u32, x: i32, y: i32, path: &str, w: u32, h: u32, stride: u32) {
         match self {
             PlayerHandle::X11(p) => p.overlay_add(id, x, y, path, w, h, stride),
             PlayerHandle::Wayland(p) => p.overlay_add(id, x, y, path, w, h, stride),
         }
     }
-    #[allow(dead_code)]
     fn overlay_remove(&self, id: u32) {
         match self {
             PlayerHandle::X11(p) => p.overlay_remove(id),
@@ -919,6 +959,9 @@ impl Surface for PlayerHandle {
     }
     fn blur(&self, sigma: f64) {
         self.set_blur(sigma);
+    }
+    fn reveal(&self, next: &std::path::Path, effect: &str, secs: f64) -> bool {
+        self.reveal(next, effect, secs)
     }
 }
 
@@ -1080,7 +1123,7 @@ impl Daemon {
                     .contains(&crate::lockscreen::LockWidget::Visualizer),
             );
             self.dispatch_widget_updates(cleared);
-            let geoms = self.output_geoms_all();
+            let geoms = wayland_all_output_geoms(&self.monitors);
             let ctx = self.lock.ctx(&self.config, &geoms);
             let theme = lock_widget_theme(&self.config);
             // X11 never has a `Desktop` target of its own (no host ever
@@ -1125,7 +1168,7 @@ impl Daemon {
     /// here today, but the tick still has to happen for those two targets'
     /// content (clock, battery, media) to ever update while locked.
     fn tick_lock_engine(&mut self) {
-        let geoms = self.output_geoms_all();
+        let geoms = wayland_all_output_geoms(&self.monitors);
         let np = self.widgets.now_playing();
         let Some(engine) = &mut self.lock.engine else {
             return;
@@ -1158,22 +1201,10 @@ impl Daemon {
             || self.battery_paused
             || self.workspace_shown.is_some()
             || self.lock.locked
-            || self.config.performance_mode
-            || !self.config.enabled;
-        if !auto_cycle_due(&self.config.auto_cycle, &mut self.last_cycle, now, blocked) {
-            return;
+            || self.config.performance_mode;
+        if advance_auto_cycle(&mut self.config, &mut self.last_cycle, now, blocked) {
+            self.apply_auto_cycle_wallpaper();
         }
-        let current = self.config.wallpaper.clone();
-        let Some(next) = auto_cycle_next(&self.config, &current) else {
-            return;
-        };
-        if let Some(path) = next.effective_path() {
-            log::info!("auto-cycle: switching to {}", path.display());
-        } else {
-            log::info!("auto-cycle: switching wallpaper");
-        }
-        self.config.wallpaper = next.clone();
-        self.apply_auto_cycle_wallpaper();
     }
 
     /// Apply an auto-cycled wallpaper to the renderers showing the default
@@ -1181,10 +1212,7 @@ impl Daemon {
     fn apply_auto_cycle_wallpaper(&mut self) {
         let wp = self.config.wallpaper.clone();
         self.show_default_wallpaper(&wp);
-        overview::apply(&wp);
-        cosmic_bg::apply(&self.config);
-        dde_lock::apply(&self.config);
-        kde_desktop::apply(&self.config);
+        apply_desktop_hosts(&self.config);
     }
 
     /// Media-only switch of every renderer showing the default wallpaper to
@@ -1631,7 +1659,13 @@ impl Daemon {
         if let Err(e) = self.rebuild() {
             log::warn!("initial renderer build failed: {e:#}");
         }
-        sync_desktop_backgrounds(&self.config);
+        // Desktop backgrounds follow the wallpaper only while it is on.
+        if self.config.enabled {
+            overview::apply(&self.config.wallpaper);
+            cosmic_bg::apply(&self.config);
+            kde_desktop::apply(&self.config);
+        }
+        dde_lock::apply(&self.config);
         log::info!("frescod started with {} renderer(s)", self.renderers.len());
         crate::telemetry::heartbeat(
             Some("x11"),
@@ -1653,7 +1687,13 @@ impl Daemon {
                 // unblocked the GUI), so the slow full-size overview redecode
                 // happens here instead of before the reply went out.
                 if std::mem::take(&mut self.overview_pending) {
-                    sync_desktop_backgrounds(&self.config);
+                    // Desktop backgrounds follow the wallpaper only while it is on.
+                    if self.config.enabled {
+                        overview::apply(&self.config.wallpaper);
+                        cosmic_bg::apply(&self.config);
+                        kde_desktop::apply(&self.config);
+                    }
+                    dde_lock::apply(&self.config);
                 }
                 if exits_after(is_stop, is_apply, &self.config) {
                     self.shutdown();
@@ -1802,12 +1842,12 @@ impl Daemon {
             }
             Request::Status => Response::Status(self.status()),
             Request::Lock => {
-                let geoms = self.output_geoms_all();
+                let geoms = wayland_all_output_geoms(&self.monitors);
                 let ctx = self.lock.ctx(&self.config, &geoms);
                 self.lock.lock(&ctx)
             }
             Request::LockPreview { width, height } => {
-                let geoms = self.output_geoms_all();
+                let geoms = wayland_all_output_geoms(&self.monitors);
                 let ctx = self.lock.ctx(&self.config, &geoms);
                 let np = self.widgets.now_playing();
                 let theme = lock_widget_theme(&self.config);
@@ -1819,30 +1859,16 @@ impl Daemon {
                 Response::Ok
             }
             Request::LockSetup => {
-                let geoms = self.output_geoms_all();
+                let geoms = wayland_all_output_geoms(&self.monitors);
                 let ctx = self.lock.ctx(&self.config, &geoms);
                 self.lock.lock_setup(&ctx)
             }
             Request::LockUndo => {
-                let geoms = self.output_geoms_all();
+                let geoms = wayland_all_output_geoms(&self.monitors);
                 let ctx = self.lock.ctx(&self.config, &geoms);
                 self.lock.lock_undo(&ctx)
             }
         }
-    }
-
-    /// Every currently known output, for [`HostCtx::outputs`] — unlike
-    /// [`Daemon::output_geoms`], not filtered to a widget's own target list.
-    fn output_geoms_all(&self) -> Vec<widgets::OutputGeom> {
-        self.monitors
-            .iter()
-            .map(|m| widgets::OutputGeom {
-                connector: m.connector.clone(),
-                w: u32::from(m.width),
-                h: u32::from(m.height),
-                scale_milli: m.scale_milli,
-            })
-            .collect()
     }
 
     fn status(&self) -> StatusReply {
@@ -1858,7 +1884,7 @@ impl Daemon {
             .map(|r| format!("failed to load media on {}", r.window.connector));
         let audio = self.renderers.first().and_then(|r| r.player.audio_status());
         let video = self.renderers.first().and_then(|r| r.player.video_status());
-        let geoms = self.output_geoms_all();
+        let geoms = wayland_all_output_geoms(&self.monitors);
         let ctx = self.lock.ctx(&self.config, &geoms);
         // `fullscreen_covered` values start with the cover kind label
         // ("fullscreen window (..)" / "covered window (..)").
@@ -2189,10 +2215,7 @@ impl Daemon {
         // the on-disk config remains the user's own intent.
         adopt_scheduled_media(&mut self.config.wallpaper, &want, &path);
         self.sched.applied = Some(path);
-        overview::apply(&self.config.wallpaper);
-        cosmic_bg::apply(&self.config);
-        dde_lock::apply(&self.config);
-        kde_desktop::apply(&self.config);
+        apply_desktop_hosts(&self.config);
     }
 
     /// Re-seat clones of the same video on one clock (see SYNC_INTERVAL): the
@@ -2647,11 +2670,6 @@ fn resolve_schedule(
     active.fixed.cloned()
 }
 
-/// What the configured schedule wants on screen right now (path only).
-fn schedule_desired_path(config: &Config) -> Option<PathBuf> {
-    schedule_desired_wallpaper(config).and_then(|w| w.effective_path().map(|p| p.to_path_buf()))
-}
-
 /// Copy a scheduled wallpaper's media into the daemon's in-memory default
 /// wallpaper, which status and the mirror read. Kind and playlist items come
 /// along too: a pool can mix images and videos, and a playlist slot must not
@@ -2686,7 +2704,8 @@ impl SchedState {
     /// match (e.g. the GUI just enabled scheduling and synced the wallpaper),
     /// no hold: the schedule is live immediately.
     fn hold_current(&mut self, config: &Config) {
-        let desired = schedule_desired_path(config);
+        let desired = schedule_desired_wallpaper(config)
+            .and_then(|w| w.effective_path().map(|p| p.to_path_buf()));
         self.hold = match (&desired, config.wallpaper.effective_path()) {
             (Some(d), Some(w)) if d.as_path() == w => None,
             _ => desired,
@@ -2812,20 +2831,6 @@ fn exits_after(stop: bool, apply: bool, config: &Config) -> bool {
     stop || (apply && !config.daemon_wanted())
 }
 
-/// Point the desktop's own background settings at a still of the wallpaper
-/// (GNOME overview, cosmic-bg, Plasma) while the desktop wallpaper is on. Off,
-/// they are left as the user's own: turning it off already restored them.
-/// Deepin's lock-screen background belongs to the lock screen, so it follows
-/// `[lockscreen]` either way.
-fn sync_desktop_backgrounds(config: &Config) {
-    if config.enabled {
-        overview::apply(&config.wallpaper);
-        cosmic_bg::apply(config);
-        kde_desktop::apply(config);
-    }
-    dde_lock::apply(config);
-}
-
 pub fn run() -> Result<()> {
     use crate::capability::{detect, Capability};
     // First, before any thread exists: termination signals become a clean
@@ -2942,24 +2947,9 @@ fn gnome_static_auto_cycle(
     now: Instant,
     locked: bool,
 ) {
-    if !auto_cycle_due(
-        &config.auto_cycle,
-        last_cycle,
-        now,
-        locked || config.performance_mode || !config.enabled,
-    ) {
+    if !advance_auto_cycle(config, last_cycle, now, locked || config.performance_mode) {
         return;
     }
-    let current = config.wallpaper.clone();
-    let Some(next) = auto_cycle_next(config, &current) else {
-        return;
-    };
-    if let Some(path) = next.effective_path() {
-        log::info!("auto-cycle: switching to {}", path.display());
-    } else {
-        log::info!("auto-cycle: switching wallpaper");
-    }
-    config.wallpaper = next;
     if config.enabled {
         overview::apply(&config.wallpaper);
         cosmic_bg::apply(config);
@@ -3145,24 +3135,9 @@ fn wayland_auto_cycle(
     paused: bool,
     locked: bool,
 ) {
-    if !auto_cycle_due(
-        &config.auto_cycle,
-        last_cycle,
-        now,
-        paused || locked || config.performance_mode || !config.enabled,
-    ) {
+    if !advance_auto_cycle(config, last_cycle, now, paused || locked || config.performance_mode) {
         return;
     }
-    let current = config.wallpaper.clone();
-    let Some(next) = auto_cycle_next(config, &current) else {
-        return;
-    };
-    if let Some(path) = next.effective_path() {
-        log::info!("auto-cycle: switching to {}", path.display());
-    } else {
-        log::info!("auto-cycle: switching wallpaper");
-    }
-    config.wallpaper = next.clone();
     let transition = config.effective_transition(&config.wallpaper);
     let paused_for_outputs = false;
     for (connector, o) in outputs.iter_mut() {
@@ -3438,7 +3413,7 @@ fn run_wayland_layershell() -> Result<()> {
                         // widget being switched off — or one that is about to
                         // be drawn smaller — leaves its old pixels on screen
                         // with nothing left that would ever take them down.
-                        clear_wayland_widgets(&mut widget_engine, &outputs);
+                        dispatch_wayland_lock_updates(widget_engine.clear_all(), &outputs);
                         config_watch.mark();
                         config = Config::load().unwrap_or_else(|_| config.clone());
                         last_cycle = if config.auto_cycle.enabled {
@@ -4226,27 +4201,6 @@ fn dispatch_wayland_lock_updates(
             }
             if let Some(p) = o.player.as_ref() {
                 dispatch_widget(p, u);
-            }
-        }
-    }
-}
-
-/// Blank every widget overlay on every mpvpaper that is still up.
-///
-/// The Wayland twin of the X11 loop's `clear_widgets`. Overlays used to vanish
-/// here only because the mpvpaper process died; on the paths where it survives
-/// there was nothing taking them down at all.
-fn clear_wayland_widgets(
-    engine: &mut widgets::WidgetEngine,
-    outputs: &std::collections::BTreeMap<String, WlOutput>,
-) {
-    for u in engine.clear_all() {
-        for (c, o) in outputs {
-            if !u.is_for(c) {
-                continue;
-            }
-            if let Some(p) = o.player.as_ref() {
-                dispatch_widget(p, &u);
             }
         }
     }
@@ -5403,12 +5357,7 @@ fn decode_display(hwdec: Option<&str>) -> String {
 /// wait on a widget that somehow stayed due would be a busy loop.
 /// The earlier of two optional deadlines — `None` only when both are.
 fn min_instant(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    }
+    a.into_iter().chain(b).min()
 }
 
 fn widget_wait(base: Duration, deadline: Option<Instant>, now: Instant) -> Duration {
@@ -6168,6 +6117,10 @@ mod tests {
             Transition::Slide,
             Transition::Zoom,
             Transition::Blur,
+            Transition::Wipe,
+            Transition::Grow,
+            Transition::Outer,
+            Transition::Dissolve,
         ] {
             let r = Recorder::default();
             let mut anim = Anim::new((0.0, 0.0, 0.0));
@@ -6278,6 +6231,10 @@ mod tests {
             Transition::Slide,
             Transition::Zoom,
             Transition::Blur,
+            Transition::Wipe,
+            Transition::Grow,
+            Transition::Outer,
+            Transition::Dissolve,
         ] {
             let r = Recorder::default();
             let base = (0.2, -0.1, 0.05);
@@ -6504,16 +6461,6 @@ mod tests {
         let _ = std::fs::remove_file(&media);
     }
 
-    fn have(bin: &str) -> bool {
-        std::process::Command::new("which")
-            .arg(bin)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }
-
     /// Fake mpvpaper wrapping a real headless mpv, exactly like
     /// [`crate::daemon::mpvpaper`]'s own `FAKE_MPVPAPER` fixture — an mpv
     /// spawned with `--idle=yes` stays alive (and answers IPC) even though the
@@ -6552,7 +6499,7 @@ exec mpv --idle=yes --vo=null --ao=null --no-config --no-terminal --really-quiet
     #[test]
     fn rapid_sets_do_not_inflate_restarts_or_replace_the_child() {
         use std::os::unix::fs::PermissionsExt;
-        if !have("mpv") {
+        if !crate::cli::which("mpv") {
             eprintln!(
                 "skip rapid_sets_do_not_inflate_restarts_or_replace_the_child: mpv not installed"
             );

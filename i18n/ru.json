@@ -713,5 +713,15 @@
   "Quit Fresco (until next login)": "Выйти из Fresco (до следующего входа)",
   "Show icon in the system tray": "Показывать значок в системном трее",
   "RESUMES AT NEXT LOGIN": "ВОЗОБНОВИТСЯ ПРИ СЛЕДУЮЩЕМ ВХОДЕ",
-  "LOCK SCREEN ONLY": "ТОЛЬКО ЭКРАН БЛОКИРОВКИ"
+  "LOCK SCREEN ONLY": "ТОЛЬКО ЭКРАН БЛОКИРОВКИ",
+  "Fresco updated": "Fresco обновлена",
+  "The latest version was installed. Restart Fresco to apply it.": "Установлена последняя версия. Перезапустите Fresco, чтобы применить её.",
+  "Dissolve": "Растворение",
+  "Wipe": "Шторка",
+  "Grow": "Расширение",
+  "Shrink": "Сжатие",
+  "Cross-dissolves from the old wallpaper into the new one.": "Плавно переходит от старых обоев к новым.",
+  "The new wallpaper wipes across the old one.": "Новые обои выезжают поверх старых.",
+  "The new wallpaper grows out of a circle in the middle.": "Новые обои разрастаются из круга в центре.",
+  "The old wallpaper shrinks away into the middle.": "Старые обои сжимаются к центру и исчезают."
 }

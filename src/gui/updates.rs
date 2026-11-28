@@ -290,13 +290,6 @@ fn releases_url() -> &'static str {
     crate::update::Origin::current().releases_page()
 }
 
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 thread_local! {
     /// True while a release fetch is in flight, so the automatic startup check
     /// and the manual menu action can't race duplicate GitHub calls.
@@ -338,7 +331,7 @@ fn run_check(
 ) {
     if !force {
         let last = state.borrow().config.last_update_check;
-        if unix_now().saturating_sub(last) < UPDATE_CHECK_INTERVAL_S {
+        if crate::unix_now().saturating_sub(last) < UPDATE_CHECK_INTERVAL_S {
             return;
         }
     }
@@ -377,7 +370,7 @@ fn run_check(
                 // Only a successful check counts toward the 24h throttle: an
                 // offline start must not hide updates for a whole day.
                 let mut s = state.borrow_mut();
-                s.config.last_update_check = unix_now();
+                s.config.last_update_check = crate::unix_now();
                 s.config.save().ok();
                 latest
             }

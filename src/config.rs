@@ -266,6 +266,14 @@ pub fn hwdec(rotated: bool) -> String {
     hwdec_logged(rotated)
 }
 
+/// Fresco's per-user state directory (`<state>/fresco`). Does not create it.
+pub fn state_dir() -> PathBuf {
+    dirs::state_dir()
+        .or_else(dirs::data_local_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("fresco")
+}
+
 /// Where mpv should write its own log for renderer `tag`, when `FRESCO_MPV_LOG`
 /// is set (to anything but empty or `0`). Off by default: the file is verbose.
 ///
@@ -423,6 +431,14 @@ pub enum Transition {
     /// Defocus out and back in, via a gaussian blur filter. The one effect here
     /// that costs anything while it runs, and the reason it is opt-in.
     Blur,
+    /// Old wallpaper is wiped away from left to right by the new one.
+    Wipe,
+    /// The new wallpaper opens outward from a circle at the centre.
+    Grow,
+    /// The old wallpaper closes into a circle at the centre, revealing the new one.
+    Outer,
+    /// A true cross-dissolve: the old and new wallpapers blend pixel by pixel.
+    Dissolve,
 }
 
 /// A set of images cycled on a timer. Either a `folder` (all images inside) or
@@ -2833,6 +2849,10 @@ mod tests {
             Transition::KenBurns,
             Transition::Zoom,
             Transition::Blur,
+            Transition::Wipe,
+            Transition::Grow,
+            Transition::Outer,
+            Transition::Dissolve,
         ] {
             let mut cfg = Config::default();
             cfg.wallpaper.transition = Some(t);

@@ -120,7 +120,6 @@
 //! band smaller than an icon in both directions stays visible: that is the limit.
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
@@ -138,10 +137,11 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::{COPY_DEPTH_FROM_PARENT, NONE};
 
+use super::overview;
 use super::x11win;
 
 mod mask;
-mod opacity;
+pub(super) mod opacity;
 mod xfconf;
 #[cfg(test)]
 mod xvfb_harness;
@@ -1689,13 +1689,6 @@ fn bg_state_file() -> PathBuf {
         .join("mate-mirror-background")
 }
 
-/// Give DDE's desktop window its original opacity back if a mirror run that
-/// hid it did not get to (a crash, a kill). Idempotent; a no-op without the
-/// state file `opacity` writes before it touches the window.
-pub(super) fn restore_desktop_opacity() {
-    opacity::restore_saved();
-}
-
 /// True while Caja is painting the key colour on our behalf. The still-frame
 /// writer (`overview`) checks it: its picture would replace the key and every
 /// icon would vanish into a photograph.
@@ -1743,9 +1736,10 @@ fn apply_key_mate() -> bool {
     if !sf.exists() {
         let mut saved = String::new();
         for (key, _) in BG_KEYS {
-            let Some(v) = gsettings_get(key) else {
+            let v = overview::gget(BG_SCHEMA, key);
+            if v.is_empty() {
                 return false;
-            };
+            }
             saved.push_str(&format!("{key}\t{v}\n"));
         }
         if let Some(d) = sf.parent() {
@@ -1756,7 +1750,7 @@ fn apply_key_mate() -> bool {
         }
     }
     for (key, value) in BG_KEYS {
-        gsettings_set(key, value);
+        overview::gset(BG_SCHEMA, key, value);
     }
     KEY_ACTIVE.store(true, Ordering::SeqCst);
     log::info!("MATE: desktop background set to the icon key colour {KEY_HEX}");
@@ -1776,28 +1770,12 @@ pub fn restore_background() {
     for line in text.lines() {
         if let Some((key, value)) = line.split_once('\t') {
             if BG_KEYS.iter().any(|(k, _)| *k == key) && !value.is_empty() {
-                gsettings_set(key, value);
+                overview::gset(BG_SCHEMA, key, value);
             }
         }
     }
     std::fs::remove_file(&sf).ok();
     log::info!("MATE: desktop background restored");
-}
-
-fn gsettings_get(key: &str) -> Option<String> {
-    let out = Command::new("gsettings")
-        .args(["get", BG_SCHEMA, key])
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-fn gsettings_set(key: &str, gvariant: &str) {
-    let _ = Command::new("gsettings")
-        .args(["set", BG_SCHEMA, key, gvariant])
-        .status();
 }
 
 #[cfg(test)]

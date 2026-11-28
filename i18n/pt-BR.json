@@ -713,5 +713,15 @@
   "Quit Fresco (until next login)": "Sair do Fresco (até o próximo login)",
   "Show icon in the system tray": "Mostrar ícone na bandeja do sistema",
   "RESUMES AT NEXT LOGIN": "RETOMA NO PRÓXIMO LOGIN",
-  "LOCK SCREEN ONLY": "SOMENTE TELA DE BLOQUEIO"
+  "LOCK SCREEN ONLY": "SOMENTE TELA DE BLOQUEIO",
+  "Fresco updated": "Fresco atualizado",
+  "The latest version was installed. Restart Fresco to apply it.": "A versão mais recente foi instalada. Reinicie o Fresco para aplicá-la.",
+  "Dissolve": "Dissolução cruzada",
+  "Wipe": "Varredura",
+  "Grow": "Expandir",
+  "Shrink": "Encolher",
+  "Cross-dissolves from the old wallpaper into the new one.": "Transita suavemente do papel de parede antigo para o novo.",
+  "The new wallpaper wipes across the old one.": "O novo papel de parede varre o antigo.",
+  "The new wallpaper grows out of a circle in the middle.": "O novo papel de parede se expande a partir de um círculo no centro.",
+  "The old wallpaper shrinks away into the middle.": "O papel de parede antigo encolhe em direção ao centro."
 }

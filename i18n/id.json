@@ -713,5 +713,15 @@
   "Quit Fresco (until next login)": "Keluar dari Fresco (hingga login berikutnya)",
   "Show icon in the system tray": "Tampilkan ikon di baki sistem",
   "RESUMES AT NEXT LOGIN": "LANJUT SAAT LOGIN BERIKUTNYA",
-  "LOCK SCREEN ONLY": "HANYA LAYAR KUNCI"
+  "LOCK SCREEN ONLY": "HANYA LAYAR KUNCI",
+  "Fresco updated": "Fresco telah diperbarui",
+  "The latest version was installed. Restart Fresco to apply it.": "Versi terbaru telah terinstal. Mulai ulang Fresco untuk menerapkannya.",
+  "Dissolve": "Pudar silang",
+  "Wipe": "Sapuan",
+  "Grow": "Membesar",
+  "Shrink": "Mengecil",
+  "Cross-dissolves from the old wallpaper into the new one.": "Memudar silang dari wallpaper lama ke wallpaper baru.",
+  "The new wallpaper wipes across the old one.": "Wallpaper baru menyapu wallpaper lama.",
+  "The new wallpaper grows out of a circle in the middle.": "Wallpaper baru membesar dari lingkaran di tengah.",
+  "The old wallpaper shrinks away into the middle.": "Wallpaper lama mengecil dan menghilang ke tengah."
 }

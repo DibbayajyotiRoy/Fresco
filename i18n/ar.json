@@ -713,5 +713,15 @@
   "Quit Fresco (until next login)": "إنهاء Fresco (حتى تسجيل الدخول التالي)",
   "Show icon in the system tray": "إظهار الأيقونة في صينية النظام",
   "RESUMES AT NEXT LOGIN": "يُستأنف عند تسجيل الدخول التالي",
-  "LOCK SCREEN ONLY": "شاشة القفل فقط"
+  "LOCK SCREEN ONLY": "شاشة القفل فقط",
+  "Fresco updated": "تم تحديث Fresco",
+  "The latest version was installed. Restart Fresco to apply it.": "تم تثبيت أحدث إصدار. أعد تشغيل Fresco لتطبيقه.",
+  "Dissolve": "تلاشٍ متداخل",
+  "Wipe": "مسح",
+  "Grow": "تمدّد",
+  "Shrink": "تقلّص",
+  "Cross-dissolves from the old wallpaper into the new one.": "ينتقل تدريجيًا من الخلفية القديمة إلى الجديدة.",
+  "The new wallpaper wipes across the old one.": "تمسح الخلفية الجديدة الخلفية القديمة.",
+  "The new wallpaper grows out of a circle in the middle.": "تتمدد الخلفية الجديدة من دائرة في المنتصف.",
+  "The old wallpaper shrinks away into the middle.": "تتقلص الخلفية القديمة نحو المنتصف."
 }

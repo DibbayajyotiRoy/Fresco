@@ -10,8 +10,15 @@ use serde::Deserialize;
 
 /// Project URL and publishable (anon) key. Safe to ship in an open-source
 /// client — RLS is what protects the data, not key secrecy.
-const URL: &str = "https://mmoxgmvrpiaflfnsrynx.supabase.co";
-const ANON_KEY: &str = "sb_publishable_eWKJzAuME5rstSxGyCBoHA_8hrTwkQM";
+pub(crate) const URL: &str = "https://mmoxgmvrpiaflfnsrynx.supabase.co";
+pub(crate) const ANON_KEY: &str = "sb_publishable_eWKJzAuME5rstSxGyCBoHA_8hrTwkQM";
+
+/// Add the anon `apikey` and `Authorization` headers every PostgREST call needs.
+/// Callers set their own timeout, Content-Type and Prefer.
+pub(crate) fn with_key(req: ureq::Request) -> ureq::Request {
+    req.set("apikey", ANON_KEY)
+        .set("Authorization", &format!("Bearer {ANON_KEY}"))
+}
 
 /// An admin-pushed notification (a row in the `notifications` table).
 #[derive(Debug, Clone, Deserialize)]
@@ -45,9 +52,7 @@ pub fn submit_feedback(rating: i8, comment: Option<String>, ticket: Option<Strin
         "timezone": system_timezone(),
         "locale": system_locale(),
     });
-    ureq::post(&format!("{URL}/rest/v1/feedback"))
-        .set("apikey", ANON_KEY)
-        .set("Authorization", &format!("Bearer {ANON_KEY}"))
+    with_key(ureq::post(&format!("{URL}/rest/v1/feedback")))
         .set("Content-Type", "application/json")
         .set("Prefer", "return=minimal")
         .send_json(payload)?;
@@ -64,11 +69,7 @@ pub fn submit_feedback(rating: i8, comment: Option<String>, ticket: Option<Strin
 /// Marker file written after one successful submission; the daemon's feedback
 /// reminder stops for good once it exists.
 pub fn feedback_sent_marker() -> std::path::PathBuf {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fresco")
-        .join("feedback-sent")
+    crate::config::state_dir().join("feedback-sent")
 }
 
 /// IANA timezone name ("Asia/Kolkata"), from /etc/timezone or the
@@ -94,12 +95,10 @@ fn system_locale() -> Option<String> {
 
 /// Fetch published notifications, newest first.
 pub fn fetch_notifications() -> Result<Vec<Notification>> {
-    let resp = ureq::get(&format!(
+    let resp = with_key(ureq::get(&format!(
         "{URL}/rest/v1/notifications\
          ?select=id,title,body,url&published=eq.true&order=created_at.desc&limit=20"
-    ))
-    .set("apikey", ANON_KEY)
-    .set("Authorization", &format!("Bearer {ANON_KEY}"))
+    )))
     .call()?;
     Ok(resp.into_json()?)
 }

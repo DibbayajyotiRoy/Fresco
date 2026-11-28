@@ -6,7 +6,6 @@
 //! `enabled = true`, save, then `daemon_ctl::apply_blocking`, which starts
 //! `frescod` when it is not running.
 
-use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
@@ -35,16 +34,10 @@ fn pick(len: usize, current: Option<usize>, step: Step, rand: usize) -> Option<u
         (Step::Next, None) => 0,
         (Step::Prev, Some(c)) => (c + len - 1) % len,
         (Step::Prev, None) => len - 1,
-        // Draw from the other `len - 1` slots, skipping over `c`.
-        (Step::Random, Some(c)) if len > 1 => {
-            let r = rand % (len - 1);
-            if r >= c {
-                r + 1
-            } else {
-                r
-            }
-        }
-        (Step::Random, _) => rand % len,
+        // The shuffle draw from cycle.rs: the other `len - 1` slots, skipping the current one.
+        (Step::Random, Some(_)) => return cycle::pick(len, current, true, rand),
+        // Nothing from the pool is playing, so every slot is fair game.
+        (Step::Random, None) => rand % len,
     })
 }
 
@@ -165,7 +158,7 @@ fn switch_within(step: Step, mut config: Config, source: &CycleSource) -> Result
     let current = pool
         .iter()
         .position(|w| w.effective_path() == playing.as_deref());
-    let rand = std::collections::hash_map::RandomState::new().hash_one(0u8) as usize;
+    let rand = cycle::random_usize();
     let Some(slot) = pick(pool.len(), current, step, rand) else {
         bail!("the scheduled wallpaper source has no images or videos to switch between");
     };
@@ -195,7 +188,7 @@ fn switch(step: Step) -> Result<Option<String>> {
     let current = pool
         .iter()
         .position(|&i| window::entry_matches_wallpaper(&entries[i], &config.wallpaper));
-    let rand = std::collections::hash_map::RandomState::new().hash_one(0u8) as usize;
+    let rand = cycle::random_usize();
     let Some(slot) = pick(pool.len(), current, step, rand) else {
         bail!("no wallpapers to switch between — add some in the Fresco app first");
     };

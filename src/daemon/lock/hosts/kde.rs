@@ -76,7 +76,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::{loginctl_lock_session, HostCtx, HostKind, LockHost, LockTargets, RunningHost};
-use crate::config::{Config, Kind, Wallpaper};
+use crate::config::{state_dir, Config, Kind, Wallpaper};
 use crate::ipc::LockSetupState;
 
 /// This plugin's KPackage id — matches the directory name under
@@ -332,10 +332,7 @@ fn take_fresh_backup<R: KConfigRunner>(runner: &R, paths: &KdePaths) -> Result<(
 /// ordinary case) purely so a person debugging a lost-settings report has
 /// something to inspect.
 fn quarantine_path(path: &Path) -> PathBuf {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let stamp = crate::unix_now();
     path.with_extension(format!("corrupt-{stamp}"))
 }
 
@@ -512,14 +509,6 @@ impl KdePaths {
             backup_file: root.join("backup.json"),
         }
     }
-}
-
-/// Same fallback chain as `daemon::dde`'s own local `state_dir()`.
-fn state_dir() -> PathBuf {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fresco")
 }
 
 /// Make sure the plugin package is discoverable somewhere Plasma will find
@@ -763,7 +752,7 @@ pub(in crate::daemon) fn on_path(name: &str) -> bool {
     })
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(super) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(path)
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)

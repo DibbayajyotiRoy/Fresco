@@ -713,5 +713,15 @@
   "Quit Fresco (until next login)": "Fresco’dan çık (sonraki oturum açmaya kadar)",
   "Show icon in the system tray": "Simgeyi sistem tepsisinde göster",
   "RESUMES AT NEXT LOGIN": "SONRAKİ OTURUMDA DEVAM EDER",
-  "LOCK SCREEN ONLY": "YALNIZCA KİLİT EKRANI"
+  "LOCK SCREEN ONLY": "YALNIZCA KİLİT EKRANI",
+  "Fresco updated": "Fresco güncellendi",
+  "The latest version was installed. Restart Fresco to apply it.": "En son sürüm kuruldu. Uygulamak için Fresco’yu yeniden başlatın.",
+  "Dissolve": "Çapraz geçiş",
+  "Wipe": "Kaydırma",
+  "Grow": "Büyüme",
+  "Shrink": "Küçülme",
+  "Cross-dissolves from the old wallpaper into the new one.": "Eski duvar kâğıdından yeniye yumuşak bir geçişle değişir.",
+  "The new wallpaper wipes across the old one.": "Yeni duvar kâğıdı eskisinin üzerinden kayarak geçer.",
+  "The new wallpaper grows out of a circle in the middle.": "Yeni duvar kâğıdı ortadaki bir daireden genişleyerek büyür.",
+  "The old wallpaper shrinks away into the middle.": "Eski duvar kâğıdı ortaya doğru küçülerek kaybolur."
 }

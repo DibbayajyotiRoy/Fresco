@@ -412,12 +412,6 @@ impl FontStack {
         Self::new(FontSystem::new_with_locale_and_db(locale.into(), db))
     }
 
-    /// The underlying database, for callers that need to add faces or inspect
-    /// what was found.
-    pub fn font_system_mut(&mut self) -> &mut FontSystem {
-        &mut self.fonts
-    }
-
     /// How many faces the database holds.
     ///
     /// Worth logging once at startup: zero means every widget will be blank,

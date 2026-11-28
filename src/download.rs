@@ -77,9 +77,15 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
     if !candidate.exists() {
         return candidate;
     }
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) => (s.to_string(), format!(".{e}")),
-        None => (name.to_string(), String::new()),
+    let p = Path::new(name);
+    let (stem, ext) = match (p.file_stem(), p.extension()) {
+        (Some(s), Some(e)) => (
+            s.to_string_lossy().into_owned(),
+            format!(".{}", e.to_string_lossy()),
+        ),
+        // Path treats ".mp4" as a bare stem; the old split kept it as the extension.
+        _ if name.starts_with('.') => (String::new(), name.to_string()),
+        _ => (name.to_string(), String::new()),
     };
     (1..)
         .map(|i| dir.join(format!("{stem}-{i}{ext}")))
@@ -157,6 +163,7 @@ pub fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_tempdir;
     use std::net::TcpListener;
 
     /// One-shot HTTP server on a random port; serves `body` with the given
@@ -203,7 +210,7 @@ mod tests {
     fn downloads_and_renames_atomically() {
         let body = vec![7u8; 10_000];
         let url = serve(ok_headers(Some(10_000)), body.clone());
-        let dir = tempdir();
+        let dir = test_tempdir("download");
         let cancel = AtomicBool::new(false);
         let got = download(
             &format!("{url}/a/clip.mp4"),
@@ -222,7 +229,7 @@ mod tests {
     fn oversize_is_refused_before_and_during() {
         // Pre-check: honest Content-Length above the cap.
         let url = serve(ok_headers(Some(2_000_000)), vec![0u8; 8]);
-        let dir = tempdir();
+        let dir = test_tempdir("download");
         let cancel = AtomicBool::new(false);
         match download(
             &format!("{url}/big.mp4"),
@@ -252,7 +259,7 @@ mod tests {
     #[test]
     fn cancel_leaves_nothing() {
         let url = serve(ok_headers(Some(500_000)), vec![0u8; 500_000]);
-        let dir = tempdir();
+        let dir = test_tempdir("download");
         let cancel = AtomicBool::new(false);
         let result = download(&format!("{url}/c.mp4"), &dir, 1_000_000, &cancel, |_, _| {
             cancel.store(true, Ordering::Relaxed); // cancel after the first chunk
@@ -264,7 +271,7 @@ mod tests {
 
     #[test]
     fn existing_files_are_never_overwritten() {
-        let dir = tempdir();
+        let dir = test_tempdir("download");
         std::fs::write(dir.join("clip.mp4"), b"original").unwrap();
         let url = serve(ok_headers(Some(4)), b"new!".to_vec());
         let cancel = AtomicBool::new(false);
@@ -278,17 +285,6 @@ mod tests {
         .unwrap();
         assert_eq!(got.file_name().unwrap(), "clip-1.mp4");
         assert_eq!(std::fs::read(dir.join("clip.mp4")).unwrap(), b"original");
-    }
-
-    fn tempdir() -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "fresco-dl-test-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
     }
 
     fn no_part_files(dir: &Path) -> bool {

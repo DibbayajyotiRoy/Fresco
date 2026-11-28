@@ -251,11 +251,6 @@ impl Elevation {
 /// groups.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
-    /// Corner radius of a generic card. Cards that know their largest type
-    /// size should call [`radius_card`] instead.
-    pub radius_card: f32,
-    /// Corner radius of a panel *inside* a card. See [`radius_nested`].
-    pub radius_inner: f32,
     /// Padding from a card's edge to its content. See [`card_padding`].
     pub pad: f32,
     /// Glyph to its label; bar to bar.
@@ -264,12 +259,8 @@ pub struct Metrics {
     pub gap_s: f32,
     /// Label to value.
     pub gap_m: f32,
-    /// Between row groups inside a card.
-    pub gap_l: f32,
     /// Between major blocks; column gutter.
     pub gap_xl: f32,
-    /// Between two cards.
-    pub gap_2xl: f32,
     /// Width of an edge hairline.
     pub hairline: f32,
     /// How far a scrim's edge feathers: 6 lu dark, 8 lu light. Wider in light
@@ -281,15 +272,11 @@ pub struct Metrics {
 impl Metrics {
     /// The dark theme's geometry.
     pub const DARK: Self = Self {
-        radius_card: 20.0,
-        radius_inner: 12.0,
         pad: 20.0,
         gap_xs: 4.0,
         gap_s: 8.0,
         gap_m: 12.0,
-        gap_l: 16.0,
         gap_xl: 24.0,
-        gap_2xl: 32.0,
         hairline: 1.0,
         scrim_feather: 6.0,
     };
@@ -799,11 +786,6 @@ impl Theme {
         self.contrast_on_text(ink) >= AA_TEXT
     }
 
-    /// True when `ink` clears WCAG AA for large text / non-text (3:1) on its
-    /// intended backdrop.
-    pub fn passes_large_text(&self, ink: Color) -> bool {
-        self.contrast_on_text(ink) >= AA_LARGE
-    }
 }
 
 /// Fresco's six accents, dark and light variants, exactly as

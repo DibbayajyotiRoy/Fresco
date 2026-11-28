@@ -50,9 +50,11 @@
 //! what LRCLIB returns and claims nothing about it. See [`ATTRIBUTION`].
 
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
+
+use crate::unix_now;
 
 /// LRCLIB's track-signature endpoint.
 ///
@@ -532,14 +534,6 @@ fn is_fresh(written_at: u64, now: u64, ttl: Duration) -> bool {
     now >= written_at && now - written_at < ttl.as_secs()
 }
 
-/// Seconds since the Unix epoch, saturating at 0 if the clock predates it.
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// Serialise a record. One file per track holds both the verdict and its age:
 /// a header line, then the payload verbatim.
 ///
@@ -588,7 +582,7 @@ fn decode(raw: &str, now: u64) -> Record {
 /// Read and interpret the record for `q`.
 fn lookup(q: &Query) -> Record {
     match std::fs::read_to_string(cache_path(q)) {
-        Ok(raw) => decode(&raw, now_secs()),
+        Ok(raw) => decode(&raw, unix_now()),
         Err(_) => Record::Stale,
     }
 }
@@ -613,7 +607,7 @@ pub fn cached(q: &Query) -> Option<String> {
 /// the cache is disposable — but errors are returned rather than swallowed so
 /// a caller can log a genuinely broken cache directory once.
 pub fn store(q: &Query, lrc: &str) -> Result<()> {
-    write_record(q, encode(now_secs(), Verdict::Hit(lrc)))
+    write_record(q, encode(unix_now(), Verdict::Hit(lrc)))
 }
 
 /// Record that LRCLIB does not have `q` at all, for [`MISS_TTL`].
@@ -622,7 +616,7 @@ pub fn store(q: &Query, lrc: &str) -> Result<()> {
 /// because an empty-string "hit" would be indistinguishable from a corrupt
 /// record on read.
 pub fn store_miss(q: &Query) -> Result<()> {
-    write_record(q, encode(now_secs(), Verdict::Miss))
+    write_record(q, encode(unix_now(), Verdict::Miss))
 }
 
 /// Record that LRCLIB has `q` but with no timings, for [`MISS_TTL`].
@@ -630,7 +624,7 @@ pub fn store_miss(q: &Query) -> Result<()> {
 /// Distinct from [`store_miss`] so that a replay can still tell the user *why*
 /// the overlay is empty without asking the service again.
 pub fn store_no_timings(q: &Query) -> Result<()> {
-    write_record(q, encode(now_secs(), Verdict::NoTimings))
+    write_record(q, encode(unix_now(), Verdict::NoTimings))
 }
 
 fn write_record(q: &Query, content: String) -> Result<()> {
@@ -686,7 +680,7 @@ fn backoff_until() -> Option<u64> {
 fn set_backoff(secs: u64) {
     let dir = cache_dir();
     if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(backoff_path(), (now_secs() + secs).to_string());
+        let _ = std::fs::write(backoff_path(), (unix_now() + secs).to_string());
     }
 }
 
@@ -779,7 +773,7 @@ where
     // a ban, and a ban would break the feature for every Fresco user, not just
     // this one.
     if let Some(until) = backoff_until() {
-        let now = now_secs();
+        let now = unix_now();
         if backoff_active(until, now) {
             anyhow::bail!(
                 "LRCLIB rate limit in effect for another {}s",
@@ -952,7 +946,7 @@ mod tests {
             let dir = std::env::temp_dir().join(format!(
                 "fresco-lyrics-test-{}-{}-{tag}",
                 std::process::id(),
-                now_secs()
+                unix_now()
             ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -1696,7 +1690,7 @@ mod tests {
     fn an_active_backoff_short_circuits_every_candidate() {
         let _tmp = TempCache::new("backoff-seq");
         std::fs::create_dir_all(cache_dir()).unwrap();
-        std::fs::write(backoff_path(), (now_secs() + 120).to_string()).unwrap();
+        std::fs::write(backoff_path(), (unix_now() + 120).to_string()).unwrap();
         let mut tried = 0;
         let got = resolve(&q("T", "A, B, C, D, E", None, None), Duration::ZERO, |_| {
             tried += 1;
@@ -1814,7 +1808,7 @@ mod tests {
     fn an_active_backoff_refuses_to_open_a_socket() {
         let _tmp = TempCache::new("backoff");
         std::fs::create_dir_all(cache_dir()).unwrap();
-        std::fs::write(backoff_path(), (now_secs() + 120).to_string()).unwrap();
+        std::fs::write(backoff_path(), (unix_now() + 120).to_string()).unwrap();
         let started = std::time::Instant::now();
         assert!(fetch(&q("T", "A", None, None)).is_err());
         assert!(

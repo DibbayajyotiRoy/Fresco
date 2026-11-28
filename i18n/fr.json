@@ -713,5 +713,15 @@
   "Quit Fresco (until next login)": "Quitter Fresco (jusqu’à la prochaine connexion)",
   "Show icon in the system tray": "Afficher l’icône dans la zone de notification",
   "RESUMES AT NEXT LOGIN": "REPREND À LA PROCHAINE CONNEXION",
-  "LOCK SCREEN ONLY": "ÉCRAN DE VERROUILLAGE SEULEMENT"
+  "LOCK SCREEN ONLY": "ÉCRAN DE VERROUILLAGE SEULEMENT",
+  "Fresco updated": "Fresco mis à jour",
+  "The latest version was installed. Restart Fresco to apply it.": "La dernière version a été installée. Redémarrez Fresco pour l’appliquer.",
+  "Dissolve": "Fondu enchaîné",
+  "Wipe": "Balayage",
+  "Grow": "Agrandir",
+  "Shrink": "Rétrécir",
+  "Cross-dissolves from the old wallpaper into the new one.": "Passe en fondu enchaîné de l’ancien fond d’écran au nouveau.",
+  "The new wallpaper wipes across the old one.": "Le nouveau fond d’écran balaie l’ancien.",
+  "The new wallpaper grows out of a circle in the middle.": "Le nouveau fond d’écran s’étend depuis un cercle au centre.",
+  "The old wallpaper shrinks away into the middle.": "L’ancien fond d’écran se rétracte vers le centre."
 }

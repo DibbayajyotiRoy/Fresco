@@ -713,5 +713,15 @@
   "Quit Fresco (until next login)": "Fresco বন্ধ করুন (পরবর্তী লগইন পর্যন্ত)",
   "Show icon in the system tray": "সিস্টেম ট্রেতে আইকন দেখান",
   "RESUMES AT NEXT LOGIN": "পরবর্তী লগইনে আবার চালু হবে",
-  "LOCK SCREEN ONLY": "শুধু লক স্ক্রিন"
+  "LOCK SCREEN ONLY": "শুধু লক স্ক্রিন",
+  "Fresco updated": "Fresco আপডেট হয়েছে",
+  "The latest version was installed. Restart Fresco to apply it.": "সর্বশেষ সংস্করণ ইনস্টল করা হয়েছে। এটি প্রয়োগ করতে Fresco পুনরায় চালু করুন।",
+  "Dissolve": "ক্রস-ডিজল্ভ",
+  "Wipe": "ওয়াইপ",
+  "Grow": "গ্রো",
+  "Shrink": "শ্রিঙ্ক",
+  "Cross-dissolves from the old wallpaper into the new one.": "পুরোনো ওয়ালপেপার থেকে ধীরে ধীরে নতুনটিতে মিশে যায়।",
+  "The new wallpaper wipes across the old one.": "নতুন ওয়ালপেপারটি পুরোনোটির উপর দিয়ে সরে আসে।",
+  "The new wallpaper grows out of a circle in the middle.": "নতুন ওয়ালপেপারটি মাঝখানের একটি বৃত্ত থেকে বড় হয়ে ওঠে।",
+  "The old wallpaper shrinks away into the middle.": "পুরোনো ওয়ালপেপারটি মাঝখানের দিকে ছোট হয়ে সরে যায়।"
 }

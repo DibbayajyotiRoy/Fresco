@@ -713,5 +713,15 @@
   "Quit Fresco (until next login)": "关闭程序（下次登录恢复）",
   "Show icon in the system tray": "在系统托盘显示图标",
   "RESUMES AT NEXT LOGIN": "下次登录时恢复",
-  "LOCK SCREEN ONLY": "仅锁屏"
+  "LOCK SCREEN ONLY": "仅锁屏",
+  "Fresco updated": "Fresco 已更新",
+  "The latest version was installed. Restart Fresco to apply it.": "已安装最新版本。重启 Fresco 即可生效。",
+  "Dissolve": "溶解",
+  "Wipe": "擦除",
+  "Grow": "扩散",
+  "Shrink": "收缩",
+  "Cross-dissolves from the old wallpaper into the new one.": "从旧壁纸交叉溶解到新壁纸。",
+  "The new wallpaper wipes across the old one.": "新壁纸逐步擦过旧壁纸。",
+  "The new wallpaper grows out of a circle in the middle.": "新壁纸从屏幕中央的圆形向外扩散。",
+  "The old wallpaper shrinks away into the middle.": "旧壁纸向中央收缩消失。"
 }

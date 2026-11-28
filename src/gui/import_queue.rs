@@ -57,32 +57,16 @@ const LAZY_WORKERS: usize = 2;
 
 // ─── Pure logic ──────────────────────────────────────────────────────────────
 
-/// In which order queued entries are worked on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Order {
-    /// The order given (folder listing / picker order). The default: cards
-    /// fill in top-to-bottom, the way they sit in the grid, which reads as
-    /// steady progress rather than random pop-in.
-    AsGiven,
-    /// Smallest file first. File size is only a weak proxy for decode cost
-    /// (a tiny PNG can be huge in pixels), so this is opt-in.
-    #[allow(dead_code)]
-    SmallestFirst,
-}
-
 /// Work order for `(id, size_bytes)` items: duplicates dropped (first
-/// occurrence wins), then ordered per `order`. Stable — equal sizes keep the
-/// order they were given in.
-pub fn plan(items: &[(String, u64)], order: Order) -> Vec<String> {
+/// occurrence wins), the rest kept in the order given (folder listing / picker
+/// order), so cards fill in top-to-bottom.
+pub fn plan(items: &[(String, u64)]) -> Vec<String> {
     let mut seen = HashSet::new();
-    let mut unique: Vec<&(String, u64)> = items
+    items
         .iter()
         .filter(|(id, _)| seen.insert(id.as_str()))
-        .collect();
-    if order == Order::SmallestFirst {
-        unique.sort_by_key(|(_, size)| *size);
-    }
-    unique.into_iter().map(|(id, _)| id.clone()).collect()
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// Worker threads for the pool: one core stays free for the UI, at most four
@@ -459,7 +443,7 @@ pub fn start(
             .filter(|id| by_id.get(id.as_str()).is_some_and(|e| needs_work(e)))
             .map(|id| (id, 0))
             .collect();
-        plan(&wanted, Order::AsGiven)
+        plan(&wanted)
     };
     if ids.is_empty() {
         on_finish(false);
@@ -729,25 +713,13 @@ mod tests {
 
     #[test]
     fn plan_keeps_given_order_and_drops_duplicates() {
-        let got = plan(
-            &items(&[("b", 9), ("a", 1), ("b", 9), ("c", 5)]),
-            Order::AsGiven,
-        );
+        let got = plan(&items(&[("b", 9), ("a", 1), ("b", 9), ("c", 5)]));
         assert_eq!(got, ["b", "a", "c"]);
     }
 
     #[test]
-    fn plan_smallest_first_is_stable() {
-        let got = plan(
-            &items(&[("big", 100), ("x", 5), ("y", 5), ("mid", 50), ("x", 5)]),
-            Order::SmallestFirst,
-        );
-        assert_eq!(got, ["x", "y", "mid", "big"]);
-    }
-
-    #[test]
     fn plan_of_nothing_is_empty() {
-        assert!(plan(&[], Order::AsGiven).is_empty());
+        assert!(plan(&[]).is_empty());
     }
 
     #[test]

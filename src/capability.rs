@@ -377,24 +377,16 @@ fn xsession_is_gnome(file_stem: &str, contents: &str) -> bool {
 /// shell not answering within 2 s. Blocking, so for `fresco doctor` and other
 /// one-shot callers, never a render or poll loop.
 pub fn gnome_shell_version() -> Option<String> {
-    let out = std::process::Command::new("gdbus")
-        .args(["call", "--session", "--timeout", "2"])
-        .args(["--dest", "org.gnome.Shell"])
-        .args(["--object-path", "/org/gnome/Shell"])
-        .args([
-            "--method",
-            "org.freedesktop.DBus.Properties.Get",
-            "org.gnome.Shell",
-            "ShellVersion",
-        ])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    parse_shell_version(&String::from_utf8_lossy(&out.stdout))
+    let out = crate::cli::gdbus_call(
+        crate::cli::Bus::Session,
+        Some(2),
+        "org.gnome.Shell",
+        "/org/gnome/Shell",
+        "org.freedesktop.DBus.Properties.Get",
+        &["org.gnome.Shell", "ShellVersion"],
+    )
+    .ok()?;
+    parse_shell_version(&out)
 }
 
 /// Pull the version out of `gdbus call`'s reply to `Properties.Get`, a

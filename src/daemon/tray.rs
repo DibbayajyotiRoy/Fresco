@@ -26,6 +26,7 @@ use ksni::{Icon, Tray};
 use super::notifier::open_url;
 use crate::config::Config;
 use crate::ipc::{request, Request, Response};
+use super::notifier::launch_gui;
 use crate::{t, DONATE_URL};
 
 /// How often the tray refreshes its pause label from daemon status.
@@ -93,7 +94,7 @@ impl Tray for FrescoTray {
 
     /// Left click: the conservative action, same as the "Open main window" item.
     fn activate(&mut self, _x: i32, _y: i32) {
-        open_main_window();
+        launch_gui(&[]);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -127,9 +128,7 @@ impl Tray for FrescoTray {
             StandardItem {
                 label: t!("Previous wallpaper").into(),
                 activate: Box::new(|_: &mut FrescoTray| {
-                    if let Err(e) = spawn_fresco(&["prev"]) {
-                        log::warn!("tray: failed to launch 'fresco prev': {e:#}");
-                    }
+                    launch_gui(&["prev"]);
                 }),
                 ..Default::default()
             }
@@ -137,9 +136,7 @@ impl Tray for FrescoTray {
             StandardItem {
                 label: t!("Next wallpaper").into(),
                 activate: Box::new(|_: &mut FrescoTray| {
-                    if let Err(e) = spawn_fresco(&["next"]) {
-                        log::warn!("tray: failed to launch 'fresco next': {e:#}");
-                    }
+                    launch_gui(&["next"]);
                 }),
                 ..Default::default()
             }
@@ -147,9 +144,7 @@ impl Tray for FrescoTray {
             StandardItem {
                 label: t!("Random wallpaper").into(),
                 activate: Box::new(|_: &mut FrescoTray| {
-                    if let Err(e) = spawn_fresco(&["random"]) {
-                        log::warn!("tray: failed to launch 'fresco random': {e:#}");
-                    }
+                    launch_gui(&["random"]);
                 }),
                 ..Default::default()
             }
@@ -168,7 +163,9 @@ impl Tray for FrescoTray {
             .into(),
             StandardItem {
                 label: t!("Open main window").into(),
-                activate: Box::new(|_: &mut FrescoTray| open_main_window()),
+                activate: Box::new(|_: &mut FrescoTray| {
+                    launch_gui(&[]);
+                }),
                 ..Default::default()
             }
             .into(),
@@ -176,7 +173,9 @@ impl Tray for FrescoTray {
             // opens the main window like "Open main window".
             StandardItem {
                 label: t!("Settings").into(),
-                activate: Box::new(|_: &mut FrescoTray| open_main_window()),
+                activate: Box::new(|_: &mut FrescoTray| {
+                    launch_gui(&[]);
+                }),
                 ..Default::default()
             }
             .into(),
@@ -294,28 +293,6 @@ fn fresco_icon_installed(subdir: &str, name: &str) -> bool {
             .unwrap_or_default(),
     ];
     candidates.iter().any(|p| p.exists())
-}
-
-fn open_main_window() {
-    if let Err(e) = spawn_fresco(&[]) {
-        log::warn!("tray: failed to launch Fresco: {e:#}");
-    }
-}
-
-/// Launch the `fresco` binary with the given arguments. Prefers the one next
-/// to this `frescod` so a staged/dev daemon never opens a different-version
-/// `fresco` from PATH (same lookup as `frescod_path` in `gui::daemon_ctl`).
-fn spawn_fresco(args: &[&str]) -> anyhow::Result<()> {
-    let fresco = std::env::current_exe()
-        .map(|mut p| {
-            p.set_file_name("fresco");
-            p
-        })
-        .ok()
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| PathBuf::from("fresco"));
-    std::process::Command::new(fresco).args(args).spawn()?;
-    Ok(())
 }
 
 /// Flip performance mode the way the app's menu switch does: save the flag,

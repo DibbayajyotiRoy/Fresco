@@ -713,5 +713,15 @@
   "Quit Fresco (until next login)": "Fresco beenden (bis zur nächsten Anmeldung)",
   "Show icon in the system tray": "Symbol im Infobereich anzeigen",
   "RESUMES AT NEXT LOGIN": "STARTET BEIM NÄCHSTEN LOGIN",
-  "LOCK SCREEN ONLY": "NUR SPERRBILDSCHIRM"
+  "LOCK SCREEN ONLY": "NUR SPERRBILDSCHIRM",
+  "Fresco updated": "Fresco aktualisiert",
+  "The latest version was installed. Restart Fresco to apply it.": "Die neueste Version wurde installiert. Starten Sie Fresco neu, um sie anzuwenden.",
+  "Dissolve": "Überblenden",
+  "Wipe": "Wischen",
+  "Grow": "Wachsen",
+  "Shrink": "Schrumpfen",
+  "Cross-dissolves from the old wallpaper into the new one.": "Blendet vom alten Hintergrundbild sanft in das neue über.",
+  "The new wallpaper wipes across the old one.": "Das neue Hintergrundbild wischt über das alte.",
+  "The new wallpaper grows out of a circle in the middle.": "Das neue Hintergrundbild wächst aus einem Kreis in der Mitte heraus.",
+  "The old wallpaper shrinks away into the middle.": "Das alte Hintergrundbild schrumpft zur Mitte hin weg."
 }

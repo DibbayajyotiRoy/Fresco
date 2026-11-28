@@ -493,7 +493,7 @@ pub fn is_silent(bands: &[f32], threshold: f32) -> bool {
 /// `NaN` becomes zero and not one: a broken capture should read as silence, so
 /// [`is_silent`] can shut the widget down instead of pinning it at full scale.
 /// The explicit test is required — `f32::clamp` propagates `NaN`.
-fn clamp01(v: f32) -> f32 {
+pub(crate) fn clamp01(v: f32) -> f32 {
     if v.is_nan() {
         0.0
     } else {

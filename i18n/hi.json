@@ -660,5 +660,13 @@
   "Open main window": "मुख्य विंडो खोलें",
   "Quit Fresco (until next login)": "Fresco बंद करें (अगले लॉगिन तक)",
   "Show icon in the system tray": "सिस्टम ट्रे में आइकन दिखाएँ",
-  "RESUMES AT NEXT LOGIN": "अगले लॉगिन पर फिर शुरू होगा"
+  "RESUMES AT NEXT LOGIN": "अगले लॉगिन पर फिर शुरू होगा",
+  "Dissolve": "क्रॉस-डिज़ॉल्व",
+  "Wipe": "वाइप",
+  "Grow": "ग्रो",
+  "Shrink": "श्रिंक",
+  "Cross-dissolves from the old wallpaper into the new one.": "पुराने वॉलपेपर से धीरे-धीरे नए वॉलपेपर में बदल जाता है।",
+  "The new wallpaper wipes across the old one.": "नया वॉलपेपर पुराने वॉलपेपर के ऊपर से फैलता हुआ आता है।",
+  "The new wallpaper grows out of a circle in the middle.": "नया वॉलपेपर बीच में एक वृत्त से फैलकर बड़ा होता है।",
+  "The old wallpaper shrinks away into the middle.": "पुराना वॉलपेपर बीच की ओर सिकुड़कर गायब हो जाता है।"
 }

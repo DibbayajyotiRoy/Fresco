@@ -95,7 +95,6 @@
 //!   again. A clock that re-fits itself every second is a clock that shimmers.
 
 use crate::widgetkit::canvas::Canvas;
-use crate::widgetkit::color::Color;
 use crate::widgetkit::dotmatrix;
 use crate::widgetkit::geom::{Point, Rect, Size};
 use crate::widgetkit::paint::Fill;
@@ -610,11 +609,6 @@ fn centred(c: &mut Canvas, fonts: &mut FontStack, run: &TextRun, block: Rect, y:
     let m = fonts.measure(run, c.scale());
     let x = block.x + ((block.w - m.width) / 2.0).max(0.0);
     c.text(fonts, run, Point::new(x, y));
-}
-
-/// A flat colour for a caller that wants the card's composited body ink.
-pub fn body_colour(t: &Theme) -> Color {
-    t.scrim.over(t.surface)
 }
 
 #[cfg(test)]

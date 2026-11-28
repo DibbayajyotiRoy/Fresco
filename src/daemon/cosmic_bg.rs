@@ -1046,23 +1046,8 @@ fn restore_in(root: &Path, state: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_tempdir;
     use std::time::UNIX_EPOCH;
-
-    /// A fresh, empty temp directory for one test. Never under `~/.config` or
-    /// `~/.local` — always `std::env::temp_dir()`, mirroring
-    /// `overview`'s own ignored integration test's tempdir convention.
-    fn tempdir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "fresco-cosmic-bg-test-{tag}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     // --- detection -------------------------------------------------------
 
@@ -1248,8 +1233,8 @@ mod tests {
 
     #[test]
     fn write_then_restore_restores_exact_bytes() {
-        let root = tempdir("root-a");
-        let state = tempdir("state-a");
+        let root = test_tempdir("root-a");
+        let state = test_tempdir("state-a");
         let original_same_on_all = "true";
         let original_all = "(\n    output: \"all\",\n    source: Path(\"/usr/share/backgrounds/cosmic/orion_nebula_nasa_heic0601a.jpg\"),\n    filter_by_theme: true,\n    rotation_frequency: 900,\n    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)";
         std::fs::write(root.join("same-on-all"), original_same_on_all).unwrap();
@@ -1285,8 +1270,8 @@ mod tests {
 
     #[test]
     fn restore_deletes_files_that_did_not_exist_before() {
-        let root = tempdir("root-b");
-        let state = tempdir("state-b");
+        let root = test_tempdir("root-b");
+        let state = test_tempdir("state-b");
         // Nothing pre-exists under `root` at all.
 
         write_backgrounds(
@@ -1313,8 +1298,8 @@ mod tests {
 
     #[test]
     fn second_write_does_not_re_back_up_frescos_own_first_write() {
-        let root = tempdir("root-c");
-        let state = tempdir("state-c");
+        let root = test_tempdir("root-c");
+        let state = test_tempdir("state-c");
         let original = "(\n    output: \"all\",\n    source: Path(\"/usr/share/backgrounds/original.jpg\"),\n    filter_by_theme: true,\n    rotation_frequency: 300,\n    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)";
         std::fs::write(root.join("all"), original).unwrap();
 
@@ -1332,8 +1317,8 @@ mod tests {
 
     #[test]
     fn backup_skips_a_file_already_holding_our_own_frame_when_state_was_lost() {
-        let root = tempdir("root-d");
-        let state = tempdir("state-d"); // exists as a dir, but has no manifest yet
+        let root = test_tempdir("root-d");
+        let state = test_tempdir("state-d"); // exists as a dir, but has no manifest yet
         let our_frame = own_cache_dir().join(format!("{OUR_FRAME_PREFIX}all-999.png"));
         let leftover = format!(
             "(\n    output: \"all\",\n    source: Path(\"{}\"),\n    filter_by_theme: false,\n    rotation_frequency: 300,\n    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)",
@@ -1357,8 +1342,8 @@ mod tests {
 
     #[test]
     fn per_output_mode_then_flip_to_same_on_all_then_restore() {
-        let root = tempdir("root-e");
-        let state = tempdir("state-e");
+        let root = test_tempdir("root-e");
+        let state = test_tempdir("state-e");
         let original_same_on_all = "true";
         let original_all = "(\n    output: \"all\",\n    source: Path(\"/usr/share/backgrounds/cosmic/orion_nebula_nasa_heic0601a.jpg\"),\n    filter_by_theme: true,\n    rotation_frequency: 3600,\n    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)";
         std::fs::write(root.join("same-on-all"), original_same_on_all).unwrap();
@@ -1427,8 +1412,8 @@ mod tests {
 
     #[test]
     fn restore_ignores_a_malformed_manifest_without_panicking() {
-        let root = tempdir("root-f");
-        let state = tempdir("state-f");
+        let root = test_tempdir("root-f");
+        let state = test_tempdir("state-f");
         std::fs::write(root.join("all"), "original").unwrap();
         std::fs::create_dir_all(state.join("files")).unwrap();
         // A line with no tab, an unknown tag, an empty relname, and a line
@@ -1517,8 +1502,8 @@ mod tests {
 
     #[test]
     fn write_backgrounds_skips_an_unsafe_connector_and_keeps_the_valid_one() {
-        let root = tempdir("root-unsafe-connector");
-        let state = tempdir("state-unsafe-connector");
+        let root = test_tempdir("root-unsafe-connector");
+        let state = test_tempdir("state-unsafe-connector");
 
         write_backgrounds(
             &root,
@@ -1557,8 +1542,8 @@ mod tests {
 
     #[test]
     fn restore_ignores_a_manifest_line_naming_an_invalid_relname() {
-        let root = tempdir("root-invalid-relname");
-        let state = tempdir("state-invalid-relname");
+        let root = test_tempdir("root-invalid-relname");
+        let state = test_tempdir("state-invalid-relname");
         let original = "true";
         std::fs::write(root.join("same-on-all"), original).unwrap();
         std::fs::create_dir_all(state.join("files")).unwrap();
@@ -1606,8 +1591,8 @@ mod tests {
             "the injected key must be rejected outright"
         );
 
-        let root = tempdir("root-inject");
-        let state = tempdir("state-inject");
+        let root = test_tempdir("root-inject");
+        let state = test_tempdir("state-inject");
         let original_same_on_all = "true";
         std::fs::write(root.join("same-on-all"), original_same_on_all).unwrap();
 
@@ -1707,8 +1692,8 @@ mod tests {
 
     #[test]
     fn an_unchanged_config_is_not_written_again() {
-        let root = tempdir("root-stable");
-        let state = tempdir("state-stable");
+        let root = test_tempdir("root-stable");
+        let state = test_tempdir("state-stable");
         let (all, outs) = two_output_inputs();
 
         let first = write_backgrounds(&root, &state, false, Some(&all), &outs);
@@ -1760,8 +1745,8 @@ mod tests {
 
     #[test]
     fn same_on_all_mode_is_equally_quiet_on_repeat() {
-        let root = tempdir("root-quiet-soa");
-        let state = tempdir("state-quiet-soa");
+        let root = test_tempdir("root-quiet-soa");
+        let state = test_tempdir("state-quiet-soa");
         let all = PathBuf::from("/fake/cache/cosmic-bg-all.png");
 
         let first = write_backgrounds(&root, &state, true, Some(&all), &[]);
@@ -1775,8 +1760,8 @@ mod tests {
 
     #[test]
     fn only_the_file_whose_text_changed_is_rewritten() {
-        let root = tempdir("root-partial");
-        let state = tempdir("state-partial");
+        let root = test_tempdir("root-partial");
+        let state = test_tempdir("state-partial");
         let (all, mut outs) = two_output_inputs();
         write_backgrounds(&root, &state, false, Some(&all), &outs);
         let edp_inode = inode(&root.join("output.eDP-1"));
@@ -1793,8 +1778,8 @@ mod tests {
 
     #[test]
     fn switching_between_per_output_and_same_on_all_reports_the_mode_flip() {
-        let root = tempdir("root-flip");
-        let state = tempdir("state-flip");
+        let root = test_tempdir("root-flip");
+        let state = test_tempdir("state-flip");
         let (all, outs) = two_output_inputs();
         write_backgrounds(&root, &state, false, Some(&all), &outs);
 
@@ -1812,8 +1797,8 @@ mod tests {
 
     #[test]
     fn a_monitor_set_change_is_reported() {
-        let root = tempdir("root-monset");
-        let state = tempdir("state-monset");
+        let root = test_tempdir("root-monset");
+        let state = test_tempdir("state-monset");
         let (all, mut outs) = two_output_inputs();
         write_backgrounds(&root, &state, false, Some(&all), &outs);
 
@@ -1852,8 +1837,8 @@ mod tests {
 
     #[test]
     fn a_users_cosmetic_settings_survive_and_the_second_sync_is_still_quiet() {
-        let root = tempdir("root-cosmetic");
-        let state = tempdir("state-cosmetic");
+        let root = test_tempdir("root-cosmetic");
+        let state = test_tempdir("state-cosmetic");
         let original = "(\n    output: \"all\",\n    source: Path(\"/usr/share/backgrounds/cosmic/orion.jpg\"),\n    filter_by_theme: true,\n    rotation_frequency: 900,\n    filter_method: Nearest,\n    scaling_mode: Fit((0.0, 0.0, 0.0)),\n    sampling_method: Random,\n)";
         std::fs::write(root.join("all"), original).unwrap();
         let all = PathBuf::from("/fake/cache/cosmic-bg-all.png");
@@ -1879,8 +1864,8 @@ mod tests {
 
     #[test]
     fn many_stable_syncs_then_restore_still_returns_the_exact_originals() {
-        let root = tempdir("root-many");
-        let state = tempdir("state-many");
+        let root = test_tempdir("root-many");
+        let state = test_tempdir("state-many");
         let original_all = "(\n    output: \"all\",\n    source: Path(\"/usr/share/backgrounds/original.jpg\"),\n    filter_by_theme: true,\n    rotation_frequency: 300,\n    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)";
         std::fs::write(root.join("all"), original_all).unwrap();
         std::fs::write(root.join("same-on-all"), "true").unwrap();
@@ -1938,8 +1923,8 @@ mod tests {
 
     #[test]
     fn a_file_holding_a_1_1_46_timestamped_frame_is_never_backed_up_as_the_original() {
-        let root = tempdir("root-old-ts");
-        let state = tempdir("state-old-ts");
+        let root = test_tempdir("root-old-ts");
+        let state = test_tempdir("state-old-ts");
         let old = own_cache_dir().join("cosmic-bg-HDMI-A-1-1790000000001.png");
         std::fs::write(
             root.join("output.HDMI-A-1"),
@@ -1964,8 +1949,8 @@ mod tests {
         // user's real original in the manifest. The first sync with fixed
         // names must rewrite the entry (the text differs) without disturbing
         // that backup, and restore must still return the real original.
-        let root = tempdir("root-upgrade");
-        let state = tempdir("state-upgrade");
+        let root = test_tempdir("root-upgrade");
+        let state = test_tempdir("state-upgrade");
         let user_original = "(\n    output: \"all\",\n    source: Path(\"/usr/share/backgrounds/cosmic/orion.jpg\"),\n    filter_by_theme: true,\n    rotation_frequency: 300,\n    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)";
         std::fs::write(root.join("all"), user_original).unwrap();
         std::fs::write(root.join("same-on-all"), "true").unwrap();
@@ -1995,7 +1980,7 @@ mod tests {
 
     #[test]
     fn clear_stale_frames_drops_old_names_and_keeps_the_current_ones() {
-        let dir = tempdir("cache-clear");
+        let dir = test_tempdir("cache-clear");
         for name in [
             "cosmic-bg-all.png",
             "cosmic-bg-eDP-1.png",
@@ -2032,7 +2017,7 @@ mod tests {
 
     #[test]
     fn install_still_replaces_atomically_and_leaves_identical_bytes_alone() {
-        let dir = tempdir("cache-install");
+        let dir = test_tempdir("cache-install");
         let scratch = dir.join("scratch.png");
         let dest = dir.join("cosmic-bg-all.png");
 
@@ -2066,7 +2051,7 @@ mod tests {
 
     #[test]
     fn files_equal_compares_content_across_chunk_boundaries() {
-        let dir = tempdir("cache-equal");
+        let dir = test_tempdir("cache-equal");
         let big = vec![7u8; 64 * 1024 * 2 + 5];
         let mut other = big.clone();
         *other.last_mut().unwrap() = 8; // differs only in the final byte
@@ -2265,8 +2250,8 @@ mod tests {
 
     #[test]
     fn a_forced_reload_rewrites_same_on_all_with_identical_text() {
-        let root = tempdir("root-reload");
-        let state = tempdir("state-reload");
+        let root = test_tempdir("root-reload");
+        let state = test_tempdir("state-reload");
         // The user had per-output mode on, so the sync really rewrites the flag.
         let original = "false";
         std::fs::write(root.join("same-on-all"), original).unwrap();

@@ -535,18 +535,16 @@ pub fn rescan(state: &Rc<RefCell<AppState>>, id: &str, announce: bool) {
         s.insert(id.to_string(), next);
         next
     });
-    let (tx, rx) = async_channel::bounded(1);
     let source = id.to_string();
-    std::thread::spawn(move || {
-        let _ = tx.send_blocking(load_source(&source, &link));
-    });
     let (state, id) = (state.clone(), id.to_string());
-    glib::spawn_future_local(async move {
-        let Ok(loaded) = rx.recv().await else { return };
-        if SCANS.with(|s| s.borrow().get(&id) == Some(&generation)) {
-            apply(&state, &id, loaded, announce);
-        }
-    });
+    super::run_off_main(
+        move || load_source(&source, &link),
+        move |loaded| {
+            if SCANS.with(|s| s.borrow().get(&id) == Some(&generation)) {
+                apply(&state, &id, loaded, announce);
+            }
+        },
+    );
 }
 
 fn apply(

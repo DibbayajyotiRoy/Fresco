@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::config::Config;
+use crate::supabase::{with_key, URL};
 
 /// Current revision of the consent terms, mirroring TERMS.md.
 ///
@@ -84,10 +85,6 @@ pub fn tier() -> Tier {
         Tier::Essential
     }
 }
-
-/// Same project/key as `supabase.rs` — RLS protects the data, not key secrecy.
-const URL: &str = "https://mmoxgmvrpiaflfnsrynx.supabase.co";
-const ANON_KEY: &str = "sb_publishable_eWKJzAuME5rstSxGyCBoHA_8hrTwkQM";
 
 /// Heartbeats self-throttle to roughly daily; 20h (not 24h) so a user who
 /// opens their laptop at slightly different times each day still pings daily.
@@ -201,11 +198,7 @@ pub(crate) fn random_uuid_v4() -> String {
 /// Marker whose mtime throttles heartbeats; lives in the state dir next to
 /// frescod.log (same convention as the feedback-sent marker).
 fn heartbeat_marker() -> PathBuf {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fresco")
-        .join("heartbeat-sent")
+    crate::config::state_dir().join("heartbeat-sent")
 }
 
 /// True when no heartbeat was sent within the throttle window.
@@ -294,10 +287,8 @@ fn post_detached(table: &'static str, payload: serde_json::Value, prefer: &'stat
 /// not spawn a second one just to make one request.
 fn post_blocking(table: &str, payload: serde_json::Value, prefer: &str) {
     {
-        let result = ureq::post(&format!("{URL}/rest/v1/{table}"))
+        let result = with_key(ureq::post(&format!("{URL}/rest/v1/{table}")))
             .timeout(Duration::from_secs(5))
-            .set("apikey", ANON_KEY)
-            .set("Authorization", &format!("Bearer {ANON_KEY}"))
             .set("Content-Type", "application/json")
             .set("Prefer", prefer)
             .send_json(payload);

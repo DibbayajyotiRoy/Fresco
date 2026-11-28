@@ -24,7 +24,10 @@
 //! it: the fade dips through black because mpv drives `gamma` and cannot
 //! cross-dissolve two files from a single decoder; zoom cuts at the peak of the
 //! punch-in because that is where `loadfile` lands; blur softens out and back
-//! because the daemon pushes a `gblur` filter and then clears it.
+//! because the daemon pushes a `gblur` filter and then clears it. The new
+//! effects (`Dissolve`, `Wipe`, `Grow`, `Outer`) preview faithfully, because the
+//! daemon really does show both frames: a frozen copy of the old wallpaper and
+//! the new one, joined by an ffmpeg `xfade`.
 //!
 //! The timer runs only while the stage is actually on screen. It used to be
 //! armed whenever a transition was picked and to stop only on an explicit
@@ -48,6 +51,7 @@ use gtk4::subclass::prelude::*;
 use gtk4::{gdk, glib, graphene, gsk};
 
 use crate::config::Transition;
+use crate::dsp::ease_in_out_cubic as ease_in_out;
 
 /// Length of the moving part of the effect, in seconds.
 const DUR: f64 = 1.2;
@@ -74,6 +78,17 @@ const DECODE_H: i32 = 720;
 /// Corner radius of the stage's frame, matching `.crop-frame` in `theme.rs`.
 const CORNER_RADIUS: f32 = 12.0;
 
+/// Which part of a frame is kept when it is drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Clip {
+    None,
+    /// Keep only the rightmost `frac` of the stage width (wipe).
+    Right(f32),
+    /// Keep only inside a circle centred on the stage, whose radius is `k` times
+    /// half the stage diagonal, so `1.0` reaches every corner (grow / shrink).
+    Circle(f32),
+}
+
 /// How one of the two frames is drawn this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameParams {
@@ -84,6 +99,7 @@ pub struct FrameParams {
     scale: f32,
     /// Defocus step on the [`BLUR_RADII`] ladder, `0` for sharp.
     blur_step: u8,
+    clip: Clip,
 }
 
 impl FrameParams {
@@ -92,6 +108,7 @@ impl FrameParams {
         dx: 0.0,
         scale: 1.0,
         blur_step: 0,
+        clip: Clip::None,
     };
     const HIDDEN: Self = Self {
         opacity: 0.0,
@@ -110,6 +127,8 @@ mod imp {
     pub struct Stage {
         pub textures: RefCell<[Option<gdk::Texture>; 2]>,
         pub frames: Cell<[FrameParams; 2]>,
+        /// Whether the new frame (index 1) is drawn underneath the old one.
+        pub new_first: Cell<bool>,
     }
 
     impl Default for Stage {
@@ -117,6 +136,7 @@ mod imp {
             Self {
                 textures: RefCell::new([None, None]),
                 frames: Cell::new(REST),
+                new_first: Cell::new(false),
             }
         }
     }
@@ -160,9 +180,14 @@ mod imp {
 
             let textures = self.textures.borrow();
             let frames = self.frames.get();
-            // Index 0 is the bottom layer, 1 sits on top.
-            for (texture, frame) in textures.iter().zip(frames.iter()) {
-                let Some(texture) = texture else { continue };
+            // Index 0 is the bottom layer, 1 sits on top, unless `new_first` says
+            // the new frame goes underneath (Outer, where the old one shrinks away).
+            let order = if self.new_first.get() { [1, 0] } else { [0, 1] };
+            for i in order {
+                let frame = frames[i];
+                let Some(texture) = &textures[i] else {
+                    continue;
+                };
                 if frame.opacity <= 0.0 {
                     continue;
                 }
@@ -176,6 +201,7 @@ mod imp {
                 if radius > 0.0 {
                     snapshot.push_blur(radius);
                 }
+                let clipped = push_clip(snapshot, frame.clip, w, h);
                 snapshot.save();
                 snapshot.translate(&graphene::Point::new(frame.dx * w, 0.0));
                 let (cx, cy) = (w / 2.0, h / 2.0);
@@ -184,6 +210,9 @@ mod imp {
                 snapshot.translate(&graphene::Point::new(-cx, -cy));
                 snapshot.append_texture(texture, &graphene::Rect::new(x, y, tw, th));
                 snapshot.restore();
+                if clipped {
+                    snapshot.pop();
+                }
                 if radius > 0.0 {
                     snapshot.pop();
                 }
@@ -216,8 +245,9 @@ impl Stage {
         self.imp().textures.borrow_mut().swap(0, 1);
     }
 
-    fn set_frames(&self, frames: [FrameParams; 2]) {
+    fn set_frames(&self, frames: [FrameParams; 2], new_first: bool) {
         self.imp().frames.set(frames);
+        self.imp().new_first.set(new_first);
         self.queue_draw();
     }
 }
@@ -358,7 +388,7 @@ impl TransitionPreview {
         // otherwise persist — undefocused, so the editor's still preview is
         // sharp. Nothing here touches the stage's size: it never has any
         // requests to undo.
-        state.stage.set_frames(REST);
+        state.stage.set_frames(REST, false);
     }
 }
 
@@ -405,6 +435,25 @@ fn load_texture(path: &Path) -> Option<gdk::Texture> {
     Some(gdk::Texture::for_pixbuf(&pixbuf))
 }
 
+/// Pushes the clip `clip` asks for over a `w` x `h` stage. Returns whether
+/// anything was pushed, so the caller knows to pop it.
+fn push_clip(snapshot: &gtk4::Snapshot, clip: Clip, w: f32, h: f32) -> bool {
+    match clip {
+        Clip::None => false,
+        Clip::Right(frac) => {
+            snapshot.push_clip(&graphene::Rect::new((1.0 - frac) * w, 0.0, frac * w, h));
+            true
+        }
+        Clip::Circle(k) => {
+            let r = k * (w * w + h * h).sqrt() / 2.0;
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            let square = graphene::Rect::new(cx - r, cy - r, 2.0 * r, 2.0 * r);
+            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(square, r));
+            true
+        }
+    }
+}
+
 /// Blur radius for defocus step `step`, `0.0` for step `0` (sharp).
 /// Indexed through `get` rather than `[]`: the crate builds with
 /// `panic = "abort"`, so an out-of-range step would take the whole app down
@@ -421,21 +470,6 @@ fn blur_radius(step: u8) -> f64 {
 fn blur_step_for(softness: f64) -> u8 {
     let steps = BLUR_RADII.len() as f64;
     (softness.clamp(0.0, 1.0) * steps).round().min(steps) as u8
-}
-
-/// Gentle acceleration and deceleration over `0.0..=1.0`.
-///
-/// The same curve the daemon eases every transition with
-/// (`daemon::transition::ease_in_out_cubic`), duplicated rather than shared
-/// because that module is behind the `daemon` feature and this one is behind
-/// `gui` — a build with only the GUI must still compile. Copied exactly so the
-/// preview's pacing is the pacing, not a lookalike.
-fn ease_in_out(x: f64) -> f64 {
-    if x < 0.5 {
-        4.0 * x * x * x
-    } else {
-        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
-    }
 }
 
 /// The rectangle `(x, y, w, h)` that covers a `dw` x `dh` area with a `tw` x `th`
@@ -457,6 +491,12 @@ fn blur_softness(p: f64) -> f64 {
     } else {
         ease_in_out((1.0 - p) * 2.0)
     }
+}
+
+/// Whether the new frame is drawn underneath. Only Outer: its old frame shrinks
+/// away over a full new one, so that one has to land on top.
+fn draws_new_first(transition: Transition) -> bool {
+    transition == Transition::Outer
 }
 
 /// Both frames' parameters for `transition` at progress `p` (`0.0..=1.0`
@@ -553,6 +593,49 @@ fn frame_params(transition: Transition, p: f64) -> [FrameParams; 2] {
                 [hidden, blurred]
             }
         }
+        // The real dissolve, as opposed to the fade above. The old frame stays
+        // opaque underneath and the new one fades up over it, a linear mix.
+        Transition::Dissolve => [
+            shown,
+            FrameParams {
+                opacity: ease_in_out(p),
+                ..shown
+            },
+        ],
+        // The new frame enters from the right, a clip edge sweeping left.
+        Transition::Wipe => {
+            let k = ease_in_out(p) as f32;
+            [
+                shown,
+                FrameParams {
+                    clip: Clip::Right(k),
+                    ..shown
+                },
+            ]
+        }
+        // The new frame grows out of the middle over the old one.
+        Transition::Grow => {
+            let k = ease_in_out(p) as f32;
+            [
+                shown,
+                FrameParams {
+                    clip: Clip::Circle(k),
+                    ..shown
+                },
+            ]
+        }
+        // The old frame shrinks into the middle over the new one, which is
+        // already full underneath.
+        Transition::Outer => {
+            let k = ease_in_out(p) as f32;
+            [
+                FrameParams {
+                    clip: Clip::Circle(1.0 - k),
+                    ..shown
+                },
+                shown,
+            ]
+        }
     }
 }
 
@@ -589,7 +672,10 @@ fn tick(state_rc: &Rc<RefCell<State>>) -> glib::ControlFlow {
     // Progress through the moving part; stays at 1.0 during the hold. Only
     // state and a repaint request follow — never a resize request.
     let p = (state.t / DUR).min(1.0);
-    state.stage.set_frames(frame_params(state.transition, p));
+    state.stage.set_frames(
+        frame_params(state.transition, p),
+        draws_new_first(state.transition),
+    );
 
     glib::ControlFlow::Continue
 }
@@ -733,6 +819,50 @@ mod tests {
         assert!(f[1].blur_step > 0 && f[1].scale == 1.0 && f[1].dx == 0.0);
         assert_eq!(frame_params(Transition::Blur, 0.4999)[0].blur_step, 6);
         assert_eq!(frame_params(Transition::None, 0.7), REST);
+    }
+
+    /// The four daemon-backed effects put the right frame in charge at each end.
+    /// Dissolve crosses over at the midpoint. Wipe and Grow start with the new
+    /// frame clipped to nothing and end with it clipped to the whole stage.
+    /// Outer is the mirror image: the old frame is clipped away.
+    #[test]
+    fn the_new_effects_start_and_end_on_the_right_frame() {
+        let f = frame_params(Transition::Dissolve, 0.5);
+        assert_eq!(f[0].opacity, 1.0);
+        assert!((f[1].opacity - 0.5).abs() < 1e-9);
+        let f = frame_params(Transition::Dissolve, 0.0);
+        assert_eq!((f[0].opacity, f[1].opacity), (1.0, 0.0));
+        let f = frame_params(Transition::Dissolve, 1.0);
+        assert_eq!((f[0].opacity, f[1].opacity), (1.0, 1.0));
+        assert!(draws_new_first(Transition::Outer) && !draws_new_first(Transition::Grow));
+
+        assert_eq!(frame_params(Transition::Wipe, 0.0)[0].clip, Clip::None);
+        assert_eq!(
+            frame_params(Transition::Wipe, 0.0)[1].clip,
+            Clip::Right(0.0)
+        );
+        assert_eq!(
+            frame_params(Transition::Wipe, 1.0)[1].clip,
+            Clip::Right(1.0)
+        );
+
+        assert_eq!(
+            frame_params(Transition::Grow, 0.0)[1].clip,
+            Clip::Circle(0.0)
+        );
+        assert_eq!(
+            frame_params(Transition::Grow, 1.0)[1].clip,
+            Clip::Circle(1.0)
+        );
+        assert_eq!(frame_params(Transition::Grow, 1.0)[0].clip, Clip::None);
+
+        let f = frame_params(Transition::Outer, 0.0);
+        assert_eq!((f[0].clip, f[1].clip), (Clip::Circle(1.0), Clip::None));
+        assert_eq!(
+            frame_params(Transition::Outer, 1.0)[0].clip,
+            Clip::Circle(0.0)
+        );
+        assert_eq!(frame_params(Transition::Outer, 1.0)[1].opacity, 1.0);
     }
 
     /// Regression for #31: the stage must not grow while Ken Burns / Zoom /

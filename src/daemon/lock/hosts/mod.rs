@@ -14,8 +14,8 @@ mod wlroots;
 mod x11;
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use crate::ipc::{LockSetupState, LockSocket};
 
@@ -298,47 +298,16 @@ const LOGINCTL_TIMEOUT: Duration = Duration::from_secs(5);
 /// (`LockHost`) is unchanged; this is a visibility-only fix so that fallback
 /// does not need a second, duplicate spawn-and-wait implementation.
 pub(crate) fn loginctl_lock_session() -> Result<RunningHost, String> {
-    let mut child = Command::new("loginctl")
-        .arg("lock-session")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("failed to run loginctl lock-session: {e}"))?;
-
-    let deadline = Instant::now() + LOGINCTL_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if status.success() {
-                    return Ok(RunningHost {
-                        child: None,
-                        targets: LockTargets::None,
-                    });
-                }
-                let mut stderr = String::new();
-                if let Some(mut s) = child.stderr.take() {
-                    use std::io::Read;
-                    let _ = s.read_to_string(&mut stderr);
-                }
-                return Err(format!(
-                    "loginctl lock-session failed ({status}): {}",
-                    stderr.trim()
-                ));
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!(
-                        "loginctl lock-session timed out after {LOGINCTL_TIMEOUT:?}"
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(e) => return Err(format!("failed to wait on loginctl lock-session: {e}")),
-        }
+    let mut cmd = Command::new("loginctl");
+    cmd.arg("lock-session");
+    let (ok, _stdout, stderr) = kde::run_bounded(&mut cmd, LOGINCTL_TIMEOUT)?;
+    if !ok {
+        return Err(format!("loginctl lock-session failed: {}", stderr.trim()));
     }
+    Ok(RunningHost {
+        child: None,
+        targets: LockTargets::None,
+    })
 }
 
 /// Every desktop with no Fresco-specific lock-screen integration yet, and no

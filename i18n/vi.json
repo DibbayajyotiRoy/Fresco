@@ -660,5 +660,13 @@
   "Open main window": "Mở cửa sổ chính",
   "Quit Fresco (until next login)": "Thoát Fresco (đến lần đăng nhập sau)",
   "Show icon in the system tray": "Hiện biểu tượng trên khay hệ thống",
-  "RESUMES AT NEXT LOGIN": "TIẾP TỤC KHI ĐĂNG NHẬP LẠI"
+  "RESUMES AT NEXT LOGIN": "TIẾP TỤC KHI ĐĂNG NHẬP LẠI",
+  "Dissolve": "Hòa trộn",
+  "Wipe": "Quét",
+  "Grow": "Lớn dần",
+  "Shrink": "Thu nhỏ",
+  "Cross-dissolves from the old wallpaper into the new one.": "Chuyển dần từ hình nền cũ sang hình nền mới.",
+  "The new wallpaper wipes across the old one.": "Hình nền mới quét qua hình nền cũ.",
+  "The new wallpaper grows out of a circle in the middle.": "Hình nền mới lớn dần từ một vòng tròn ở giữa.",
+  "The old wallpaper shrinks away into the middle.": "Hình nền cũ thu nhỏ dần về giữa và biến mất."
 }

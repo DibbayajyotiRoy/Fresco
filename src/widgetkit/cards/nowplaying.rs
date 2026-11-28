@@ -35,7 +35,6 @@
 //! carry one, which at this card's 4 lu track height it never is.
 
 use crate::widgetkit::canvas::Canvas;
-use crate::widgetkit::color::Color;
 use crate::widgetkit::geom::{Point, Rect, Size};
 use crate::widgetkit::paint::Fill;
 use crate::widgetkit::surface::{self, WidgetSize};
@@ -507,14 +506,10 @@ fn draw_lyrics(
     }
 }
 
-/// A flat colour for a caller that wants the divider's exact ink.
-pub fn divider_colour(t: &Theme) -> Color {
-    t.text_primary.with_alpha(0.10)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widgetkit::color::Color;
     use crate::widgetkit::theme::Mode;
 
     fn theme(mode: Mode) -> Theme {
@@ -896,6 +891,5 @@ mod tests {
                 },
             );
         }
-        assert_eq!(divider_colour(&theme(Mode::Dark)).a, 0.10);
     }
 }

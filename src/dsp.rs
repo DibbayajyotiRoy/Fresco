@@ -320,6 +320,18 @@ pub fn peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0f32, |acc, s| acc.max(s.abs()))
 }
 
+/// Premium ease-in-out over `0.0..=1.0` (gentle acceleration + deceleration). Linear
+/// motion is the #1 tell of amateur animation; everything cinematic eases. Shared by
+/// the daemon's transitions and the GUI's transition preview.
+#[must_use]
+pub fn ease_in_out_cubic(t: f64) -> f64 {
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Spectrum
 // ---------------------------------------------------------------------------

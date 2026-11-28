@@ -660,5 +660,13 @@
   "Open main window": "Deschide fereastra principală",
   "Quit Fresco (until next login)": "Ieșire din Fresco (până la următoarea autentificare)",
   "Show icon in the system tray": "Afișează pictograma în zona de notificare",
-  "RESUMES AT NEXT LOGIN": "SE REIA LA URMĂTOAREA AUTENTIFICARE"
+  "RESUMES AT NEXT LOGIN": "SE REIA LA URMĂTOAREA AUTENTIFICARE",
+  "Dissolve": "Estompare încrucișată",
+  "Wipe": "Ștergere",
+  "Grow": "Extindere",
+  "Shrink": "Micșorare",
+  "Cross-dissolves from the old wallpaper into the new one.": "Trece treptat de la imaginea de fundal veche la cea nouă.",
+  "The new wallpaper wipes across the old one.": "Noua imagine de fundal șterge treptat cea veche.",
+  "The new wallpaper grows out of a circle in the middle.": "Noua imagine de fundal se extinde dintr-un cerc din mijloc.",
+  "The old wallpaper shrinks away into the middle.": "Vechea imagine de fundal se micșorează spre mijloc și dispare."
 }

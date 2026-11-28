@@ -121,7 +121,12 @@ fn folder_wallpaper_matches(a: &Wallpaper, b: &Wallpaper) -> bool {
 
 /// Choose the next slot. `rand` is only used in shuffle mode; passing 0 is
 /// fine for deterministic sequential advancement.
-fn pick(len: usize, current: Option<usize>, shuffle: bool, rand: usize) -> Option<usize> {
+pub(crate) fn pick(
+    len: usize,
+    current: Option<usize>,
+    shuffle: bool,
+    rand: usize,
+) -> Option<usize> {
     if len == 0 {
         return None;
     }
@@ -146,7 +151,7 @@ fn pick(len: usize, current: Option<usize>, shuffle: bool, rand: usize) -> Optio
     })
 }
 
-fn random_usize() -> usize {
+pub(crate) fn random_usize() -> usize {
     use std::hash::BuildHasher;
     std::collections::hash_map::RandomState::new().hash_one(0u8) as usize
 }

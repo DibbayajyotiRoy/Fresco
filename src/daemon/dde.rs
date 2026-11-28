@@ -33,7 +33,6 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -180,12 +179,7 @@ pub struct SavedWallpapers {
     pub monitors: BTreeMap<String, String>,
 }
 
-pub(super) fn state_dir() -> PathBuf {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fresco")
-}
+pub(super) use crate::config::state_dir;
 
 fn saved_path() -> PathBuf {
     state_dir().join("dde-saved-wallpaper.json")
@@ -224,61 +218,16 @@ pub(super) fn probe_alpha() -> bool {
     std::env::var("FRESCO_DDE_MIRROR_PROBE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("alpha"))
 }
 
-/// Which D-Bus daemon a `gdbus` call goes to. DDE's Appearance service is on
-/// the session bus; its Accounts service — the store of record for the lock
-/// screen's background, see `dde_lock` — is on the system bus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Bus {
-    Session,
-    System,
-}
-
-/// Run `gdbus call` on `bus` and return stdout on success. `timeout` is
-/// gdbus's own `--timeout` in seconds; `None` keeps its 25 s default. `fd0`,
-/// when given, becomes the child's stdin, so an `@h 0` argument hands that file
-/// to the service as a D-Bus file descriptor (`gdbus` does that for an `h`
-/// argument; `busctl` refuses the type).
-fn gdbus_run(
-    bus: Bus,
-    timeout: Option<u32>,
-    dest: &str,
-    path: &str,
-    iface_method: &str,
-    args: &[&str],
-    fd0: Option<std::fs::File>,
-) -> Option<String> {
-    let mut cmd = Command::new("gdbus");
-    if let Some(file) = fd0 {
-        cmd.stdin(file);
-    }
-    cmd.arg("call").arg(match bus {
-        Bus::Session => "--session",
-        Bus::System => "--system",
-    });
-    if let Some(secs) = timeout {
-        cmd.args(["--timeout", &secs.to_string()]);
-    }
-    cmd.args(["--dest", dest, "--object-path", path])
-        .args(["--method", iface_method])
-        .args(args);
-    let out = cmd.output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// Run `gdbus call --session` and return stdout on success.
-fn gdbus_call(dest: &str, path: &str, iface_method: &str, args: &[&str]) -> Option<String> {
-    gdbus_run(Bus::Session, None, dest, path, iface_method, args, None)
-}
+/// The shared `gdbus` plumbing lives in `cli`; DDE's Appearance service is on
+/// the session bus, its Accounts service on the system bus (see `dde_lock`).
+pub(super) use crate::cli::Bus;
 
 /// Bound for [`gdbus_call_on`].
 const GDBUS_TIMEOUT_SECS: u32 = 5;
 
-/// [`gdbus_call`] on either bus, with a bounded wait: for callers that run on
-/// the daemon's main loop and must not sit out gdbus's 25 s default when a
-/// service is wedged.
+/// [`crate::cli::gdbus_call`] on either bus, with a bounded wait: for callers
+/// that run on the daemon's main loop and must not sit out gdbus's 25 s default
+/// when a service is wedged.
 pub(super) fn gdbus_call_on(
     bus: Bus,
     dest: &str,
@@ -286,19 +235,12 @@ pub(super) fn gdbus_call_on(
     iface_method: &str,
     args: &[&str],
 ) -> Option<String> {
-    gdbus_run(
-        bus,
-        Some(GDBUS_TIMEOUT_SECS),
-        dest,
-        path,
-        iface_method,
-        args,
-        None,
-    )
+    crate::cli::gdbus_call(bus, Some(GDBUS_TIMEOUT_SECS), dest, path, iface_method, args).ok()
 }
 
 /// [`gdbus_call_on`] with `file` as the child's stdin: put `@h 0` among `args`
-/// to send it to the service as a file descriptor.
+/// to send it to the service as a file descriptor. Kept off the shared helper
+/// because stdin is the one thing it does not set.
 pub(super) fn gdbus_call_on_with_fd0(
     bus: Bus,
     dest: &str,
@@ -307,15 +249,20 @@ pub(super) fn gdbus_call_on_with_fd0(
     args: &[&str],
     file: std::fs::File,
 ) -> Option<String> {
-    gdbus_run(
+    let out = crate::cli::gdbus_command(
         bus,
         Some(GDBUS_TIMEOUT_SECS),
         dest,
         path,
         iface_method,
         args,
-        Some(file),
     )
+    .stdin(file)
+    .output()
+    .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Leniently pull the first single- or double-quoted string out of gdbus
@@ -404,7 +351,8 @@ pub(super) fn user_wallpaper(monitors: &[String]) -> Option<PathBuf> {
 fn set_background(monitor: &str, uri: &str) -> bool {
     for (dest, path, iface) in SERVICES {
         let method = format!("{iface}.SetMonitorBackground");
-        if gdbus_call(dest, path, &method, &[monitor, uri]).is_some() {
+        let set = crate::cli::gdbus_call(Bus::Session, None, dest, path, &method, &[monitor, uri]);
+        if set.is_ok() {
             return true;
         }
     }
@@ -685,7 +633,7 @@ pub fn apply<C: Connection>(
         // at opacity 0. If this run uses transparency or restack instead, nothing
         // else would ever un-hide it, and the desktop would stay invisible.
         // Idempotent, and a no-op without the mirror's state file.
-        super::caja_mirror::restore_desktop_opacity();
+        super::caja_mirror::opacity::restore_saved();
     }
 
     if strategy == Strategy::Mirror {
@@ -882,7 +830,7 @@ pub fn restore() {
     // (`caja_mirror::opacity`); a crashed run leaves it hidden. Undo that
     // first: it is a no-op without its state file, and an invisible desktop is
     // worse than a wrong wallpaper.
-    super::caja_mirror::restore_desktop_opacity();
+    super::caja_mirror::opacity::restore_saved();
     let path = saved_path();
     let Ok(bytes) = std::fs::read(&path) else {
         return; // nothing saved — nothing to restore

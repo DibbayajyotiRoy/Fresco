@@ -53,6 +53,8 @@ use std::thread::JoinHandle;
 
 use anyhow::{bail, Context, Result};
 
+use crate::cli::which;
+
 /// Requested buffer latency. 20 ms is one visualiser frame at 50 Hz: small
 /// enough that bars track transients, large enough that the reader thread wakes
 /// ~50 times a second instead of thousands.
@@ -118,13 +120,6 @@ fn parse_tool(s: &str) -> Option<CaptureTool> {
     }
 }
 
-/// True when `bin` is an executable file on `PATH`.
-fn have(bin: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
-        .unwrap_or(false)
-}
-
 /// True when a PipeWire native socket is reachable, i.e. `pw-cat` has a server
 /// to talk to.
 ///
@@ -144,7 +139,7 @@ fn pipewire_socket_present() -> bool {
     };
     // `PIPEWIRE_REMOTE` names a non-default socket when set; `pipewire-0` is
     // the default every ordinary session uses. `exists()` (not `is_file()`,
-    // which `have` uses) — this is a unix socket, not a regular file.
+    // which `which` checks) — this is a unix socket, not a regular file.
     let name = std::env::var("PIPEWIRE_REMOTE").unwrap_or_default();
     let name = name.trim();
     let name = if name.is_empty() { "pipewire-0" } else { name };
@@ -153,7 +148,7 @@ fn pipewire_socket_present() -> bool {
 
 /// True when `tool` is both installed and able to reach a server.
 fn usable(tool: CaptureTool) -> bool {
-    have(tool.binary()) && (tool != CaptureTool::PwCat || pipewire_socket_present())
+    which(tool.binary()) && (tool != CaptureTool::PwCat || pipewire_socket_present())
 }
 
 /// The capture tool to use, or `None` when neither is installed — in which case
@@ -172,7 +167,7 @@ fn usable(tool: CaptureTool) -> bool {
 pub fn detect_tool() -> Option<CaptureTool> {
     if let Ok(v) = std::env::var("FRESCO_AUDIO_TOOL") {
         match parse_tool(&v) {
-            Some(t) if have(t.binary()) => {
+            Some(t) if which(t.binary()) => {
                 log::info!("audio: FRESCO_AUDIO_TOOL={v} selects {t}");
                 return Some(t);
             }
@@ -254,7 +249,7 @@ fn parse_monitor_from_sources(stdout: &str) -> Option<String> {
 /// in this module opens it on its own; that is [`AudioCapture::start`]'s job, and
 /// the feature must stay opt-in.
 pub fn default_monitor_source() -> Option<String> {
-    if !have("pactl") {
+    if !which("pactl") {
         log::debug!("audio: pactl not installed — cannot name the monitor source");
         return None;
     }
@@ -535,7 +530,7 @@ impl AudioCapture {
         if !(1..=8).contains(&channels) {
             bail!("audio capture: channel count {channels} is out of range (1..=8)");
         }
-        if !have(tool.binary()) {
+        if !which(tool.binary()) {
             bail!(
                 "audio capture: `{tool}` is not installed — install {}",
                 tool.package_hint()
@@ -1175,13 +1170,13 @@ mod tests {
     fn detection_degrades_gracefully() {
         // Whatever this machine has (or has not), neither call may panic.
         match detect_tool() {
-            Some(tool) => assert!(have(tool.binary()), "detected a tool that is not on PATH"),
+            Some(tool) => assert!(which(tool.binary()), "detected a tool that is not on PATH"),
             // `None` means nothing *usable* — which is a weaker claim than
             // "nothing installed", because `pw-cat` on a box with no PipeWire
             // socket is deliberately not selected (see `usable`).
             None => assert!(!usable(CaptureTool::PwCat) && !usable(CaptureTool::Parec)),
         }
-        assert!(!have("fresco-no-such-binary-xyz"));
+        assert!(!which("fresco-no-such-binary-xyz"));
     }
 
     /// `usable` may only ever be a *narrowing* of `have` — it must never claim
@@ -1190,12 +1185,12 @@ mod tests {
     fn usable_never_exceeds_what_is_installed() {
         for tool in [CaptureTool::PwCat, CaptureTool::Parec] {
             assert!(
-                !usable(tool) || have(tool.binary()),
+                !usable(tool) || which(tool.binary()),
                 "{tool} reported usable but is not on PATH"
             );
         }
         // `parec` talks to PulseAudio, so the PipeWire socket must not gate it.
-        assert_eq!(usable(CaptureTool::Parec), have("parec"));
+        assert_eq!(usable(CaptureTool::Parec), which("parec"));
     }
 
     /// Must answer on any machine — with or without pactl, with or without a
@@ -1226,7 +1221,7 @@ mod tests {
     fn start_reports_a_missing_tool_actionably() {
         // Only meaningful when the tool really is absent; where it exists, the
         // message is exercised by the parameter test above.
-        if have(CaptureTool::Parec.binary()) {
+        if which(CaptureTool::Parec.binary()) {
             eprintln!("skip start_reports_a_missing_tool_actionably: parec is installed");
             return;
         }

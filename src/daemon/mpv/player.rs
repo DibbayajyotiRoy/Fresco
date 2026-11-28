@@ -8,6 +8,8 @@ use super::ffi::{fns, MpvHandle};
 
 pub struct Player {
     handle: MpvHandle,
+    /// The window this player renders into; names its transition screenshot.
+    wid: u32,
 }
 
 // SAFETY: mpv's client API is thread-safe; the handle is owned uniquely.
@@ -165,7 +167,7 @@ impl Player {
             }
         }
 
-        let player = Player { handle };
+        let player = Player { handle, wid };
         // Crop is applied as a runtime property (post-init) so we can change it live.
         player.apply_crop(wallpaper);
         player.load(wallpaper)?;
@@ -268,6 +270,55 @@ impl Player {
             // SAFETY: `self.handle` is valid for the lifetime of this Player.
             unsafe { f.set_property(self.handle, "vf", &vf) };
         }
+    }
+
+    /// Show the outgoing frame and xfade `next` in over it, for `secs`. The
+    /// X11 twin of `WaylandPlayer::reveal`; the filter rides on `loadfile`'s
+    /// per-file options, so the new file arrives already filtered.
+    pub fn reveal(&self, next: &std::path::Path, effect: &str, secs: f64) -> bool {
+        let Ok(f) = fns() else { return false };
+        // Named by window, so two outputs' players never share a screenshot.
+        let dir = crate::ipc::socket_dir();
+        std::fs::create_dir_all(&dir).ok();
+        let shot = dir.join(format!("transition-x11-{}.jpg", self.wid));
+        std::fs::remove_file(&shot).ok();
+        let shot_s = shot.to_string_lossy().into_owned();
+        // SAFETY: `self.handle` is valid for the lifetime of this Player.
+        let (taken, w, h) = unsafe {
+            let taken = f.command(self.handle, &["screenshot-to-file", &shot_s, "video"]);
+            let w = f.get_property(self.handle, "osd-width");
+            let h = f.get_property(self.handle, "osd-height");
+            (taken, w, h)
+        };
+        let shot_ok = taken >= 0 && std::fs::metadata(&shot).is_ok_and(|m| m.len() > 0);
+        let size = match (w, h) {
+            (Some(w), Some(h)) => w
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .zip(h.trim().parse::<u32>().ok()),
+            _ => None,
+        };
+        let Some((w, h)) = size.filter(|_| shot_ok) else {
+            return false;
+        };
+        let Some(graph) = crate::daemon::transition::reveal_graph(&shot, effect, secs, w, h) else {
+            return false;
+        };
+        let vf = format!("vf=%{}%{}", graph.len(), graph);
+        // SAFETY: as above.
+        let loaded = unsafe {
+            f.command(
+                self.handle,
+                &["loadfile", &next.to_string_lossy(), "replace", &vf],
+            )
+        };
+        if loaded < 0 {
+            // The swap is still wanted even if the filter was refused; the
+            // lift that `settle` sends later is harmless on a clean player.
+            self.load_path(next);
+        }
+        true
     }
 
     /// Draw an ASS overlay on the OSD layer; empty `ass` clears it.

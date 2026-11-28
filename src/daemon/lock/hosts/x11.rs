@@ -95,6 +95,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use super::kde::is_executable;
 use super::{HostCtx, HostKind, LockHost, LockTargets, RunningHost};
 use crate::config::{Config, ThemeMode};
 use crate::ipc::LockSetupState;
@@ -300,14 +301,6 @@ fn find_xsecurelock() -> Option<PathBuf> {
             .map(|dir| dir.join("xsecurelock"))
             .find(|p| is_executable(p))
     })
-}
-
-/// `path` names a regular file with at least one executable bit set.
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path)
-        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
 }
 
 /// `XSECURELOCK_FONT`/`XSECURELOCK_AUTH_BACKGROUND_COLOR`/

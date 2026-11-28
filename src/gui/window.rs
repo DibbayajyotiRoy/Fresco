@@ -2008,7 +2008,7 @@ struct SectionPlan {
     title: String,
     ids: Vec<String>,
     /// True only when the section is *exactly one ordering group* shown in
-    /// manual order. [`library::move_entry_up`] swaps an entry with its
+    /// manual order. [`library::shift_entry`] swaps an entry with its
     /// neighbour **within its own collection**, so offering the arrows on a
     /// section that mixes groups (Favorites) — or one that slices a single
     /// group by kind (the Images/Videos/GIFs layout) — would move the card
@@ -3573,9 +3573,9 @@ fn move_entry(state: &Rc<RefCell<AppState>>, id: &str, delta: i32) {
     {
         let mut s = state.borrow_mut();
         let moved = if delta < 0 {
-            library::move_entry_up(&mut s.entries, id)
+            library::shift_entry(&mut s.entries, id, -1)
         } else {
-            library::move_entry_down(&mut s.entries, id)
+            library::shift_entry(&mut s.entries, id, 1)
         };
         if !moved {
             return;
@@ -3665,43 +3665,39 @@ fn spawn_metadata_probe(state: &Rc<RefCell<AppState>>) {
         return;
     }
 
-    let (tx, rx) = async_channel::bounded::<Vec<(String, library::MediaMeta)>>(1);
-    std::thread::spawn(move || {
-        let results: Vec<(String, library::MediaMeta)> = pending
-            .into_iter()
-            .map(|(id, path)| (id, library::probe_media(&path)))
-            .collect();
-        let _ = tx.send_blocking(results);
-    });
-
     let state = state.clone();
-    glib::spawn_future_local(async move {
-        let Ok(results) = rx.recv().await else {
-            return;
-        };
-        let mut changed = false;
-        {
-            let mut s = state.borrow_mut();
-            for (id, meta) in results {
-                if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
-                    e.width = meta.width;
-                    e.height = meta.height;
-                    e.fps = meta.fps;
-                    e.size_bytes = meta.size_bytes;
-                    changed = true;
+    super::run_off_main(
+        move || -> Vec<(String, library::MediaMeta)> {
+            pending
+                .into_iter()
+                .map(|(id, path)| (id, library::probe_media(&path)))
+                .collect()
+        },
+        move |results| {
+            let mut changed = false;
+            {
+                let mut s = state.borrow_mut();
+                for (id, meta) in results {
+                    if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
+                        e.width = meta.width;
+                        e.height = meta.height;
+                        e.fps = meta.fps;
+                        e.size_bytes = meta.size_bytes;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    save_entries(&s.entries).ok();
                 }
             }
             if changed {
-                save_entries(&s.entries).ok();
+                let refresh = state.borrow().refresh.clone();
+                if let Some(r) = refresh {
+                    r();
+                }
             }
-        }
-        if changed {
-            let refresh = state.borrow().refresh.clone();
-            if let Some(r) = refresh {
-                r();
-            }
-        }
-    });
+        },
+    );
 }
 
 /// Remove a library entry (and its cached thumbnail). Does not touch the
@@ -4901,40 +4897,37 @@ pub(crate) fn spawn_thumbnail_batch(state: &Rc<RefCell<AppState>>, ids: Vec<Stri
         return;
     }
     type Thumb = (String, Option<PathBuf>, Option<u16>);
-    let (tx, rx) = async_channel::bounded::<Vec<Thumb>>(1);
-    std::thread::spawn(move || {
-        let out: Vec<Thumb> = pending
-            .into_iter()
-            .map(|mut e| {
-                e.generate_thumbnail();
-                (e.id, e.thumbnail, e.thumbnail_rotation)
-            })
-            .collect();
-        let _ = tx.send_blocking(out);
-    });
     let state = state.clone();
-    glib::spawn_future_local(async move {
-        let Ok(results) = rx.recv().await else {
-            return;
-        };
-        {
-            let mut s = state.borrow_mut();
-            for (id, thumb, baked) in results {
-                if thumb.is_none() {
-                    continue;
+    super::run_off_main(
+        move || -> Vec<Thumb> {
+            pending
+                .into_iter()
+                .map(|mut e| {
+                    e.generate_thumbnail();
+                    (e.id, e.thumbnail, e.thumbnail_rotation)
+                })
+                .collect()
+        },
+        move |results| {
+            {
+                let mut s = state.borrow_mut();
+                for (id, thumb, baked) in results {
+                    if thumb.is_none() {
+                        continue;
+                    }
+                    if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
+                        e.thumbnail = thumb;
+                        e.thumbnail_rotation = baked;
+                    }
                 }
-                if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
-                    e.thumbnail = thumb;
-                    e.thumbnail_rotation = baked;
-                }
+                save_entries(&s.entries).ok();
             }
-            save_entries(&s.entries).ok();
-        }
-        let refresh = state.borrow().refresh.clone();
-        if let Some(r) = refresh {
-            r();
-        }
-    });
+            let refresh = state.borrow().refresh.clone();
+            if let Some(r) = refresh {
+                r();
+            }
+        },
+    );
 }
 
 /// Generate one entry's thumbnail in the background and, once ready, feed it
@@ -4970,40 +4963,38 @@ fn spawn_thumbnail_for(
     else {
         return;
     };
-    let (tx, rx) = async_channel::bounded::<(Option<PathBuf>, Option<u16>)>(1);
-    std::thread::spawn(move || {
-        entry.generate_thumbnail();
-        let _ = tx.send_blocking((entry.thumbnail, entry.thumbnail_rotation));
-    });
     let state = state.clone();
-    glib::spawn_future_local(async move {
-        let Ok((thumb, baked)) = rx.recv().await else {
-            return;
-        };
-        if state.borrow().editor_gen != my_gen {
-            return; // superseded: a different entry (or none) is showing now
-        }
-        let Some(thumb) = thumb else { return };
-        {
-            let mut s = state.borrow_mut();
-            if s.draft.as_ref().is_some_and(|d| d.id == entry_id) {
-                if let Some(d) = s.draft.as_mut() {
-                    d.thumbnail = Some(thumb.clone());
-                    d.thumbnail_rotation = baked;
-                }
-                // Not in `entries` yet — nothing to save until Set commits it.
-            } else if let Some(e) = s.entries.iter_mut().find(|e| e.id == entry_id) {
-                e.thumbnail = Some(thumb.clone());
-                e.thumbnail_rotation = baked;
-                save_entries(&s.entries).ok();
+    super::run_off_main(
+        move || {
+            entry.generate_thumbnail();
+            (entry.thumbnail, entry.thumbnail_rotation)
+        },
+        move |(thumb, baked)| {
+            if state.borrow().editor_gen != my_gen {
+                return; // superseded: a different entry (or none) is showing now
             }
-        }
-        crop_editor.set_media(&thumb, baked.unwrap_or(0));
-        let refresh = state.borrow().refresh.clone();
-        if let Some(r) = refresh {
-            r();
-        }
-    });
+            let Some(thumb) = thumb else { return };
+            {
+                let mut s = state.borrow_mut();
+                if s.draft.as_ref().is_some_and(|d| d.id == entry_id) {
+                    if let Some(d) = s.draft.as_mut() {
+                        d.thumbnail = Some(thumb.clone());
+                        d.thumbnail_rotation = baked;
+                    }
+                    // Not in `entries` yet — nothing to save until Set commits it.
+                } else if let Some(e) = s.entries.iter_mut().find(|e| e.id == entry_id) {
+                    e.thumbnail = Some(thumb.clone());
+                    e.thumbnail_rotation = baked;
+                    save_entries(&s.entries).ok();
+                }
+            }
+            crop_editor.set_media(&thumb, baked.unwrap_or(0));
+            let refresh = state.borrow().refresh.clone();
+            if let Some(r) = refresh {
+                r();
+            }
+        },
+    );
 }
 
 /// "Added 7 · skipped 3 duplicates" — one toast for a whole batch.
@@ -5388,18 +5379,15 @@ fn show_link_folder_dialog(
                 recursive: deep,
                 status: library::LinkStatus::default(),
             };
-            let (tx, rx) = async_channel::bounded(1);
-            std::thread::spawn(move || {
-                let _ = tx.send_blocking(linked::scan(&link).map_or(0, |s| s.files.len()));
-            });
             let (counts, count) = (counts.clone(), count.clone());
-            glib::spawn_future_local(async move {
-                if let Ok(n) = rx.recv().await {
+            super::run_off_main(
+                move || linked::scan(&link).map_or(0, |s| s.files.len()),
+                move |n| {
                     if counts.borrow_mut().finish(generation, deep, n) {
                         count.set_text(&wallpaper_count_text(n));
                     }
-                }
-            });
+                },
+            );
         }
     };
     show_count(false);
@@ -6931,7 +6919,7 @@ type SelfRebuild = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 /// Position of `value` in a label table. The tables above cover every variant,
 /// so the fallback is unreachable; it exists so adding a variant degrades to
 /// "first entry selected" instead of a panic in a settings dialog.
-fn table_index<T: Copy + PartialEq>(table: &[(T, &str)], value: T) -> u32 {
+pub(crate) fn table_index<T: Copy + PartialEq>(table: &[(T, &str)], value: T) -> u32 {
     table.iter().position(|(v, _)| *v == value).unwrap_or(0) as u32
 }
 
@@ -6941,8 +6929,19 @@ fn table_index<T: Copy + PartialEq>(table: &[(T, &str)], value: T) -> u32 {
 /// tables are `const` data and the catalog is resolved at runtime — a `t!()`
 /// inside a `const` would not compile. Every caller feeds the result straight
 /// into a dropdown, so this is the single choke point for all of them.
-fn table_labels<T>(table: &[(T, &'static str)]) -> Vec<&'static str> {
+pub(crate) fn table_labels<T>(table: &[(T, &'static str)]) -> Vec<&'static str> {
     table.iter().map(|(_, label)| t!(*label)).collect()
+}
+
+/// Fill a combo row from a label table and park it on `cur`. The two calls
+/// always go together; see [`table_labels`] and [`table_index`].
+fn set_table_row<T: Copy + PartialEq>(
+    row: &adw::ComboRow,
+    table: &[(T, &'static str)],
+    cur: T,
+) {
+    row.set_model(Some(&gtk4::StringList::new(&table_labels(table))));
+    row.set_selected(table_index(table, cur));
 }
 
 /// The lyric settings currently in force — the defaults when `config.widgets`
@@ -7177,8 +7176,7 @@ fn add_widget_appearance_group(page: &adw::PreferencesPage, state: Rc<RefCell<Ap
     theme_row.set_subtitle(t!(
         "Dark cards suit most wallpapers. Choose Light if yours are consistently bright."
     ));
-    theme_row.set_model(Some(&gtk4::StringList::new(&table_labels(&WIDGET_THEMES))));
-    theme_row.set_selected(table_index(&WIDGET_THEMES, widget_theme(&state)));
+    set_table_row(&theme_row, &WIDGET_THEMES, widget_theme(&state));
     {
         let state = state.clone();
         theme_row.connect_selected_notify(move |row| {
@@ -7225,14 +7223,12 @@ fn add_lyrics_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>) {
     style_row.set_subtitle(t!(
         "Minimal is one quiet line; Subtitle outlines the text for busy video"
     ));
-    style_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_STYLES))));
-    style_row.set_selected(table_index(&LYRIC_STYLES, cur.style));
+    set_table_row(&style_row, &LYRIC_STYLES, cur.style);
 
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the line sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let size_row = lyric_spin_row(
         &state,
@@ -7635,18 +7631,14 @@ fn add_clock_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>) {
     theme_row.set_subtitle(t!(
         "NOS draws the day as a ring of dots; Lock screen sets a large time under the date"
     ));
-    theme_row.set_model(Some(&gtk4::StringList::new(&table_labels(
-        &CLOCK_THEMES_SHOWN,
-    ))));
-    theme_row.set_selected(table_index(&CLOCK_THEMES_SHOWN, cur.theme));
+    set_table_row(&theme_row, &CLOCK_THEMES_SHOWN, cur.theme);
 
     // The same nine anchors, with the same names, as the lyric overlay: one
     // placement vocabulary for every widget.
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the clock sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let size_row = clock_spin_row(
         &state,
@@ -7903,8 +7895,7 @@ fn add_world_clock_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the clock sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let size_row = widget_spin_row(
         t!("Text size"),
@@ -8257,15 +8248,13 @@ fn add_visualizer_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>
     style_row.set_subtitle(t!(
         "Bars is the classic spectrum; Ring lays the same bars out in a circle"
     ));
-    style_row.set_model(Some(&gtk4::StringList::new(&table_labels(&VISUAL_STYLES))));
-    style_row.set_selected(table_index(&VISUAL_STYLES, cur.style));
+    set_table_row(&style_row, &VISUAL_STYLES, cur.style);
 
     // The same nine anchors, with the same names, as every other widget.
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the visualiser sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let width_row = visualizer_spin_row(
         &state,
@@ -8325,10 +8314,7 @@ fn add_visualizer_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>
          Blending steps the colour along the bars — the wave style is a single \
          shape and always draws in one colour.",
     );
-    gradient_row.set_model(Some(&gtk4::StringList::new(&table_labels(
-        &VISUAL_GRADIENTS,
-    ))));
-    gradient_row.set_selected(table_index(&VISUAL_GRADIENTS, cur.gradient));
+    set_table_row(&gradient_row, &VISUAL_GRADIENTS, cur.gradient);
 
     let (colour_row, _) = {
         let state = state.clone();
@@ -8740,8 +8726,7 @@ fn add_disc_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>) {
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the record sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let size_row = disc_spin_row(
         &state,
@@ -9860,11 +9845,18 @@ fn interval_index(secs: u64) -> u32 {
 /// asked people to choose between an effect and the same effect under a name
 /// that lies. `Slide` was dropped from the picker before this change and stays
 /// dropped. Both still play if a config names them; see [`transition_index`].
-const TRANSITIONS_SHOWN: [(Transition, &str); 5] = [
+///
+/// The real dissolve now exists as `Dissolve`: a separate effect built on a
+/// frozen frame of the old wallpaper, so `Crossfade` stays absent.
+const TRANSITIONS_SHOWN: [(Transition, &str); 9] = [
     (Transition::None, "None"),
     (Transition::Fade, "Fade through black"),
     (Transition::KenBurns, "Ken Burns"),
     (Transition::Zoom, "Zoom"),
+    (Transition::Dissolve, "Dissolve"),
+    (Transition::Wipe, "Wipe"),
+    (Transition::Grow, "Grow"),
+    (Transition::Outer, "Shrink"),
     (Transition::Blur, "Blur"),
 ];
 
@@ -9885,6 +9877,10 @@ fn transition_hint(t: Transition) -> &'static str {
         Transition::KenBurns => t!("Drifts and zooms slowly the whole time the wallpaper is up."),
         Transition::Zoom => t!("Punches in on the old wallpaper and settles on the new one."),
         Transition::Blur => t!("Defocuses out and back in. Uses the GPU for as long as it runs."),
+        Transition::Dissolve => t!("Cross-dissolves from the old wallpaper into the new one."),
+        Transition::Wipe => t!("The new wallpaper wipes across the old one."),
+        Transition::Grow => t!("The new wallpaper grows out of a circle in the middle."),
+        Transition::Outer => t!("The old wallpaper shrinks away into the middle."),
     }
 }
 
@@ -9914,23 +9910,20 @@ fn transition_index(t: Transition) -> u32 {
         Transition::KenBurns => Transition::KenBurns,
         Transition::Zoom => Transition::Zoom,
         Transition::Blur => Transition::Blur,
+        Transition::Dissolve => Transition::Dissolve,
+        Transition::Wipe => Transition::Wipe,
+        Transition::Grow => Transition::Grow,
+        Transition::Outer => Transition::Outer,
     };
     table_index(&TRANSITIONS_SHOWN, shown)
 }
 
 // ─── Feedback prompt + admin notifications (Supabase) ──────────────────────────
 
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// One-time opt-in feedback prompt (after a week of use) + a poll for
 /// admin-pushed notifications. Runs once at startup.
 fn run_startup_checks(window: &adw::ApplicationWindow, state: Rc<RefCell<AppState>>) {
-    let now = unix_now();
+    let now = crate::unix_now();
     {
         let mut s = state.borrow_mut();
         if s.config.first_run_epoch == 0 {
@@ -11161,12 +11154,37 @@ fn show_feedback_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSt
 
     content.append(&inner);
 
+    // A written comment with the reply box unticked is usually an accident —
+    // and it leaves a question we can never answer. Hold the first click and
+    // ask; a second click sends exactly as chosen.
+    let needs_nudge = {
+        let nudged = Rc::new(Cell::new(false));
+        let comment = comment.clone();
+        let allow = allow_reply.clone();
+        let note = reply_note.clone();
+        Rc::new(move || {
+            if allow.is_active() || comment.text().trim().is_empty() || nudged.replace(true) {
+                return false;
+            }
+            note.set_text(t!(
+                "Want a reply? Tick the box so the maintainer can answer you here, or press again to send without one."
+            ));
+            note.remove_css_class("dialog-sub");
+            note.add_css_class("warning");
+            true
+        })
+    };
+
     {
         let comment = comment.clone();
         let state = state.clone();
         let d = dialog.clone();
         let allow = allow_reply.clone();
+        let needs_nudge = needs_nudge.clone();
         up.connect_clicked(move |_| {
+            if needs_nudge() {
+                return;
+            }
             submit_feedback_async(1, &comment, allow.is_active(), &state);
             d.close();
         });
@@ -11178,6 +11196,9 @@ fn show_feedback_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSt
         let win = window.clone();
         let allow = allow_reply.clone();
         down.connect_clicked(move |_| {
+            if needs_nudge() {
+                return;
+            }
             let note = comment.text().to_string();
             let replyable = allow.is_active();
             submit_feedback_async(-1, &comment, replyable, &state);
@@ -11443,42 +11464,38 @@ fn show_support_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSta
         let thread_box = thread_box.clone();
         let scroller = scroller.clone();
         move || {
-            let (tx, rx) = async_channel::bounded(1);
-            std::thread::spawn(move || {
-                let _ = tx.send_blocking(crate::support::poll().unwrap_or_default());
-            });
             let thread_box = thread_box.clone();
             let scroller = scroller.clone();
-            glib::spawn_future_local(async move {
-                let Ok(messages) = rx.recv().await else {
-                    return;
-                };
-                while let Some(child) = thread_box.first_child() {
-                    thread_box.remove(&child);
-                }
-                if messages.is_empty() {
-                    let empty = gtk4::Label::new(Some(t!(
-                        "No messages yet. Whatever you send starts a thread only you and the maintainer can see."
-                    )));
-                    empty.add_css_class("dialog-sub");
-                    empty.set_wrap(true);
-                    empty.set_xalign(0.0);
-                    thread_box.append(&empty);
-                } else {
-                    for m in &messages {
-                        thread_box.append(&bubble(m));
+            super::run_off_main(
+                || crate::support::poll().unwrap_or_default(),
+                move |messages| {
+                    while let Some(child) = thread_box.first_child() {
+                        thread_box.remove(&child);
                     }
-                    // Everything on screen counts as seen, so the launch check
-                    // stops announcing a reply the user has now read.
-                    crate::support::set_seen_count(messages.len());
-                    crate::support::mark_read();
-                }
-                // Pin to the newest message.
-                glib::idle_add_local_once(move || {
-                    let adj = scroller.vadjustment();
-                    adj.set_value(adj.upper() - adj.page_size());
-                });
-            });
+                    if messages.is_empty() {
+                        let empty = gtk4::Label::new(Some(t!(
+                            "No messages yet. Whatever you send starts a thread only you and the maintainer can see."
+                        )));
+                        empty.add_css_class("dialog-sub");
+                        empty.set_wrap(true);
+                        empty.set_xalign(0.0);
+                        thread_box.append(&empty);
+                    } else {
+                        for m in &messages {
+                            thread_box.append(&bubble(m));
+                        }
+                        // Everything on screen counts as seen, so the launch check
+                        // stops announcing a reply the user has now read.
+                        crate::support::set_seen_count(messages.len());
+                        crate::support::mark_read();
+                    }
+                    // Pin to the newest message.
+                    glib::idle_add_local_once(move || {
+                        let adj = scroller.vadjustment();
+                        adj.set_value(adj.upper() - adj.page_size());
+                    });
+                },
+            );
         }
     };
     refresh();
@@ -11536,13 +11553,9 @@ fn check_support_replies(window: &adw::ApplicationWindow, state: Rc<RefCell<AppS
     if !crate::support::has_thread() {
         return;
     }
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let _ = tx.send_blocking(crate::support::unread_replies());
-    });
     let window = window.clone();
-    glib::spawn_future_local(async move {
-        if rx.recv().await.unwrap_or(0) == 0 {
+    super::run_off_main(crate::support::unread_replies, move |unread| {
+        if unread == 0 {
             return;
         }
         show_support_dialog(&window, state);
@@ -11555,26 +11568,22 @@ fn is_release_announcement(title: &str) -> bool {
 }
 
 fn poll_notifications(window: &adw::ApplicationWindow, state: Rc<RefCell<AppState>>) {
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let list = crate::supabase::fetch_notifications().unwrap_or_default();
-        let _ = tx.send_blocking(list);
-    });
     let window = window.clone();
-    glib::spawn_future_local(async move {
-        let Ok(list) = rx.recv().await else {
-            return;
-        };
-        let next = {
-            let s = state.borrow();
-            list.into_iter().find(|n| {
-                !s.config.seen_notifications.contains(&n.id) && !is_release_announcement(&n.title)
-            })
-        };
-        if let Some(n) = next {
-            show_notification(&window, state, n);
-        }
-    });
+    super::run_off_main(
+        || crate::supabase::fetch_notifications().unwrap_or_default(),
+        move |list| {
+            let next = {
+                let s = state.borrow();
+                list.into_iter().find(|n| {
+                    !s.config.seen_notifications.contains(&n.id)
+                        && !is_release_announcement(&n.title)
+                })
+            };
+            if let Some(n) = next {
+                show_notification(&window, state, n);
+            }
+        },
+    );
 }
 
 fn show_notification(
@@ -12238,7 +12247,7 @@ mod tests {
     /// `match` below keeps this test honest about that as the list grows.
     #[test]
     fn transition_label_table_covers_every_variant() {
-        const ALL: [Transition; 7] = [
+        const ALL: [Transition; 11] = [
             Transition::None,
             Transition::Crossfade,
             Transition::Fade,
@@ -12246,6 +12255,10 @@ mod tests {
             Transition::KenBurns,
             Transition::Zoom,
             Transition::Blur,
+            Transition::Dissolve,
+            Transition::Wipe,
+            Transition::Grow,
+            Transition::Outer,
         ];
 
         // Every offered effect selects its own row, and that row writes it back.
@@ -12268,7 +12281,11 @@ mod tests {
                 | Transition::Slide
                 | Transition::KenBurns
                 | Transition::Zoom
-                | Transition::Blur => {}
+                | Transition::Blur
+                | Transition::Dissolve
+                | Transition::Wipe
+                | Transition::Grow
+                | Transition::Outer => {}
             }
             let row = transition_index(t);
             assert!(

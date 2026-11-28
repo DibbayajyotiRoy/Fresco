@@ -88,7 +88,7 @@ use std::path::{Path, PathBuf};
 
 /// `gdbus --timeout`, seconds. Matches `mpris.rs`'s reasoning: short enough
 /// that a wedged or absent AccountsService cannot hold up the lock screen.
-const CALL_TIMEOUT_SECS: &str = "2";
+const CALL_TIMEOUT_SECS: u32 = 2;
 
 /// Who is logged in, resolved once per lock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,21 +309,22 @@ impl SystemBus {
         if self.wedged {
             return None;
         }
-        let out = std::process::Command::new("gdbus")
-            .args(["call", "--system", "--timeout", CALL_TIMEOUT_SECS])
-            .args(["--dest", dest, "--object-path", object_path])
-            .args(["--method", method])
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            if is_bus_timeout(&String::from_utf8_lossy(&out.stderr)) {
-                self.wedged = true;
+        match crate::cli::gdbus_call(
+            crate::cli::Bus::System,
+            Some(CALL_TIMEOUT_SECS),
+            dest,
+            object_path,
+            method,
+            args,
+        ) {
+            Ok(out) => Some(out),
+            Err(err) => {
+                if is_bus_timeout(&err) {
+                    self.wedged = true;
+                }
+                None
             }
-            return None;
         }
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     /// `Properties.Get` of a string property on `svc`'s object for `uid`.

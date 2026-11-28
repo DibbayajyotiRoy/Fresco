@@ -20,15 +20,6 @@ pub struct Monitor {
     pub scale_milli: u16,
 }
 
-impl Monitor {
-    pub fn aspect(&self) -> f64 {
-        if self.height == 0 {
-            return 16.0 / 9.0;
-        }
-        self.width as f64 / self.height as f64
-    }
-}
-
 /// List active monitors via RandR `GetMonitors`, keyed by connector name.
 pub fn list_monitors<C: Connection>(conn: &C, root: Window) -> Result<Vec<Monitor>> {
     let reply = conn.randr_get_monitors(root, true)?.reply()?;

@@ -198,15 +198,7 @@ fn notify_reachable(reachable: bool) {
 /// (`daemon_alive` is a blocking IPC round trip); `done` runs on the GTK
 /// thread with the answer.
 pub(crate) fn probe_daemon(done: impl FnOnce(bool) + 'static) {
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let _ = tx.send_blocking(ipc::daemon_alive());
-    });
-    glib::spawn_future_local(async move {
-        if let Ok(alive) = rx.recv().await {
-            done(alive);
-        }
-    });
+    super::run_off_main(ipc::daemon_alive, done);
 }
 
 /// Re-evaluate the main-window notice now (after the schedule was edited or
@@ -400,22 +392,17 @@ pub fn build_status_pill() -> gtk4::Widget {
 /// thread + `async_channel` + `glib::spawn_future_local` pattern used by
 /// `poll_notifications` / `check_for_updates` — never blocks the GTK thread.
 fn poll_once(widgets: Rc<PillWidgets>) {
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let result = ipc::request(&Request::Status);
-        // What config.toml says matters only when nothing is answering.
-        let off = match &result {
-            Ok(crate::ipc::Response::Status(s)) if s.running => Off::Idle,
-            _ => Config::load().map_or(Off::Idle, |c| off_state(&c)),
-        };
-        let _ = tx.send_blocking((result, off));
-    });
-
-    glib::spawn_future_local(async move {
-        let Ok((result, off)) = rx.recv().await else {
-            return;
-        };
-        match result {
+    super::run_off_main(
+        || {
+            let result = ipc::request(&Request::Status);
+            // What config.toml says matters only when nothing is answering.
+            let off = match &result {
+                Ok(crate::ipc::Response::Status(s)) if s.running => Off::Idle,
+                _ => Config::load().map_or(Off::Idle, |c| off_state(&c)),
+            };
+            (result, off)
+        },
+        move |(result, off)| match result {
             Ok(crate::ipc::Response::Status(status)) => {
                 note_daemon_running(status.running);
                 LAST_MONITORS.with(|m| *m.borrow_mut() = status.monitors_info.clone());
@@ -436,8 +423,8 @@ fn poll_once(widgets: Rc<PillWidgets>) {
                 apply_off(&widgets, off);
                 notify_reachable(false);
             }
-        }
-    });
+        },
+    );
 }
 
 /// Fire a Pause/Resume request on a background thread; the result isn't
@@ -572,7 +559,9 @@ fn apply_status(w: &PillWidgets, status: &StatusReply, off: Off) {
         _ => w.hwdec.set_visible(false),
     }
 
-    w.toggle.set_visible(pill_shows_toggle(w.still_frame));
+    // Pause/Resume only mean something when something is playing; on a
+    // still-frame session the daemon ignores both, so don't offer the button.
+    w.toggle.set_visible(!w.still_frame);
     if status.paused {
         w.toggle.set_icon_name("media-playback-start-symbolic");
         w.toggle.set_tooltip_text(Some(t!("Resume")));
@@ -620,12 +609,6 @@ fn pause_reason_label(reason: PauseReason) -> &'static str {
     }
 }
 
-/// Pause/Resume only mean something when something is playing; on a
-/// still-frame session the daemon ignores both, so don't offer the button.
-fn pill_shows_toggle(still_frame: bool) -> bool {
-    !still_frame
-}
-
 /// The pill's wallpaper title, plus the file name for the tooltip when the
 /// title doesn't already say it. A wallpaper in the library is shown under the
 /// name the user gave it (#99), as on its card; anything else falls back to the
@@ -641,25 +624,8 @@ fn pill_title(library_name: Option<String>, file: Option<&str>) -> (String, Opti
 /// media extension ("CAR.mp4" → "CAR") and middle-truncate very long names.
 fn pretty_status_name(raw: &str) -> String {
     let mut n = raw.trim().to_string();
-    if let Some((stem, ext)) = n.rsplit_once('.') {
-        if !stem.is_empty()
-            && matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "mp4"
-                    | "webm"
-                    | "mkv"
-                    | "avi"
-                    | "mov"
-                    | "flv"
-                    | "gif"
-                    | "jpg"
-                    | "jpeg"
-                    | "png"
-                    | "webp"
-                    | "bmp"
-                    | "tiff"
-            )
-        {
+    if let Some((stem, _)) = n.rsplit_once('.') {
+        if !stem.is_empty() && crate::media::is_supported(std::path::Path::new(&n)) {
             n = stem.to_string();
         }
     }
@@ -804,12 +770,6 @@ mod tests {
             pill_title(None, None),
             ("Wallpaper active".to_string(), None)
         );
-    }
-
-    #[test]
-    fn pause_toggle_is_hidden_only_on_a_still_frame_session() {
-        assert!(pill_shows_toggle(false));
-        assert!(!pill_shows_toggle(true));
     }
 
     /// The poll runs every few seconds; the library must only be told when the

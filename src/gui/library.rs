@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -149,7 +148,7 @@ impl LibraryEntry {
             favorite: false,
             collection: None,
             order: 0,
-            added: now_secs(),
+            added: crate::unix_now(),
         }
     }
 
@@ -185,7 +184,7 @@ impl LibraryEntry {
             favorite: false,
             collection: None,
             order: 0,
-            added: now_secs(),
+            added: crate::unix_now(),
         }
     }
 
@@ -228,7 +227,7 @@ impl LibraryEntry {
             favorite: false,
             collection: None,
             order: 0,
-            added: now_secs(),
+            added: crate::unix_now(),
         }
     }
 
@@ -264,7 +263,7 @@ impl LibraryEntry {
             favorite: false,
             collection: None,
             order: 0,
-            added: now_secs(),
+            added: crate::unix_now(),
         }
     }
 
@@ -306,7 +305,7 @@ impl LibraryEntry {
             favorite: false,
             collection: None,
             order: 0,
-            added: now_secs(),
+            added: crate::unix_now(),
         }
     }
 
@@ -346,7 +345,7 @@ impl LibraryEntry {
     }
 
     pub fn touch(&mut self) {
-        self.last_used = now_secs();
+        self.last_used = crate::unix_now();
     }
 
     pub fn expected_thumbnail(&self) -> PathBuf {
@@ -749,16 +748,6 @@ fn make_id() -> String {
     )
 }
 
-/// Seconds since the epoch, or `0` if the clock is before it. Shared by
-/// `LibraryEntry::touch` and the `added` stamp so both use one definition of
-/// "now" — and one definition of the sentinel that means "unknown".
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// The entry whose single file is `path` — what the daemon reports as playing.
 /// Imported and linked-folder entries alike (the latter arrive with their
 /// `linked.json` name already applied), so the caller gets the name the cards
@@ -985,7 +974,7 @@ pub fn delete_collection(
 ///
 /// Moved entries land at the *end* of the destination, which is the only
 /// placement that needs no further input from the user; they can then be
-/// nudged with [`move_entry_up`] / [`move_entry_down`]. Both the destination
+/// nudged with [`shift_entry`] (`-1` / `1`). Both the destination
 /// and every folder the entries left are renumbered, so no group is left with
 /// gaps or duplicate `order` values.
 pub fn assign(entries: &mut [LibraryEntry], entry_ids: &[String], collection_id: Option<&str>) {
@@ -1117,25 +1106,16 @@ pub fn move_collection(cols: &mut [Collection], id: &str, delta: i32) -> bool {
     true
 }
 
-/// Move an entry one place earlier within its own group. Returns false when it
-/// is already first (or the id is unknown), so the caller can skip the save.
-pub fn move_entry_up(entries: &mut [LibraryEntry], entry_id: &str) -> bool {
-    shift_entry(entries, entry_id, -1)
-}
-
-/// Move an entry one place later within its own group.
-pub fn move_entry_down(entries: &mut [LibraryEntry], entry_id: &str) -> bool {
-    shift_entry(entries, entry_id, 1)
-}
-
-/// Shared body of [`move_entry_up`] / [`move_entry_down`].
+/// Move an entry `delta` places within its own group (`-1` earlier, `1` later).
+/// Returns false when it is already at that end (or the id is unknown), so the
+/// caller can skip the save.
 ///
 /// The group is renumbered *first*: a swap of two `order` values is a no-op
 /// when both are the same, and "both are the same" is exactly the state a
 /// library upgraded from 1.1 is in (every entry at `0`). After renumbering the
 /// values are distinct, so swapping the mover with its neighbour is enough and
 /// nothing else in the group has to move.
-fn shift_entry(entries: &mut [LibraryEntry], entry_id: &str, delta: i64) -> bool {
+pub(crate) fn shift_entry(entries: &mut [LibraryEntry], entry_id: &str, delta: i64) -> bool {
     let Some(pos) = entries.iter().position(|e| e.id == entry_id) else {
         return false;
     };
@@ -1499,10 +1479,8 @@ pub(super) fn file_name_key(p: &Path) -> String {
 }
 
 /// Moving media (video or GIF). The extension list lives in [`media`], shared
-/// with the daemon.
-pub fn is_video(p: &Path) -> bool {
-    media::is_video(p)
-}
+/// with the daemon. Re-exported so `library::is_video` callers keep working.
+pub use crate::media::is_video;
 
 // ─── Media metadata ───────────────────────────────────────────────────────────
 
@@ -1655,10 +1633,9 @@ pub fn human_size(bytes: u64) -> String {
     }
 }
 
-/// A still image (a GIF is `is_video`, not this). See [`media`].
-pub fn is_image(p: &Path) -> bool {
-    media::is_still(p)
-}
+/// A still image (a GIF is `is_video`, not this). See [`media`]. Re-exported
+/// as `is_image` so `library::is_image` callers keep working.
+pub use crate::media::is_still as is_image;
 
 #[cfg(test)]
 mod tests {
@@ -2017,14 +1994,14 @@ mod tests {
     #[test]
     fn move_up_down_within_group() {
         let mut entries = fixtures(3);
-        assert!(move_entry_down(&mut entries, "e0"));
+        assert!(shift_entry(&mut entries, "e0", 1));
         assert_eq!(ids(&uncategorized(&entries)), ["e1", "e0", "e2"]);
-        assert!(move_entry_up(&mut entries, "e2"));
+        assert!(shift_entry(&mut entries, "e2", -1));
         assert_eq!(ids(&uncategorized(&entries)), ["e1", "e2", "e0"]);
         // Ends of the list, and unknown ids, are no-ops rather than panics.
-        assert!(!move_entry_up(&mut entries, "e1"));
-        assert!(!move_entry_down(&mut entries, "e0"));
-        assert!(!move_entry_up(&mut entries, "ghost"));
+        assert!(!shift_entry(&mut entries, "e1", -1));
+        assert!(!shift_entry(&mut entries, "e0", 1));
+        assert!(!shift_entry(&mut entries, "ghost", -1));
         assert_eq!(ids(&uncategorized(&entries)), ["e1", "e2", "e0"]);
     }
 
@@ -2034,7 +2011,7 @@ mod tests {
     fn first_move_on_legacy_orders_keeps_sequence() {
         let mut entries = fixtures(4);
         assert!(entries.iter().all(|e| e.order == 0));
-        assert!(move_entry_down(&mut entries, "e2"));
+        assert!(shift_entry(&mut entries, "e2", 1));
         assert_eq!(ids(&uncategorized(&entries)), ["e0", "e1", "e3", "e2"]);
     }
 
@@ -2046,8 +2023,8 @@ mod tests {
         assign(&mut entries, &["e1".into()], Some(&a));
         // e1 is alone in its folder: nowhere to go, and it must not swap with
         // an uncategorized neighbour.
-        assert!(!move_entry_up(&mut entries, "e1"));
-        assert!(!move_entry_down(&mut entries, "e1"));
+        assert!(!shift_entry(&mut entries, "e1", -1));
+        assert!(!shift_entry(&mut entries, "e1", 1));
         assert_eq!(ids(&uncategorized(&entries)), ["e0", "e2"]);
     }
 

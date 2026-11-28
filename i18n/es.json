@@ -660,5 +660,13 @@
   "Open main window": "Abrir ventana principal",
   "Quit Fresco (until next login)": "Salir de Fresco (hasta el próximo inicio de sesión)",
   "Show icon in the system tray": "Mostrar icono en la bandeja del sistema",
-  "RESUMES AT NEXT LOGIN": "SE REANUDA AL INICIAR SESIÓN"
+  "RESUMES AT NEXT LOGIN": "SE REANUDA AL INICIAR SESIÓN",
+  "Dissolve": "Fundido cruzado",
+  "Wipe": "Barrido",
+  "Grow": "Expandir",
+  "Shrink": "Contraer",
+  "Cross-dissolves from the old wallpaper into the new one.": "Pasa gradualmente del fondo de pantalla anterior al nuevo.",
+  "The new wallpaper wipes across the old one.": "El nuevo fondo de pantalla barre el anterior.",
+  "The new wallpaper grows out of a circle in the middle.": "El nuevo fondo de pantalla se expande desde un círculo en el centro.",
+  "The old wallpaper shrinks away into the middle.": "El fondo de pantalla anterior se contrae hacia el centro."
 }

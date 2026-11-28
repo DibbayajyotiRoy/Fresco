@@ -23,6 +23,8 @@
 //! uses both to *derive* its alphas rather than guess them, and the tests there
 //! are what stop a future palette tweak from quietly shipping unreadable text.
 
+use crate::visualizer::clamp01;
+
 /// An sRGB colour with **straight** (non-premultiplied) alpha, all channels in
 /// `0.0..=1.0`.
 ///
@@ -301,17 +303,6 @@ pub fn linear_to_srgb(c: f32) -> f32 {
         c * 12.92
     } else {
         1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-fn clamp01(v: f32) -> f32 {
-    // `f32::clamp` panics on NaN; a NaN here would come from a divide in a
-    // gradient or a contrast fit and must degrade to a drawn pixel, not a
-    // crash, for the same reason `crate::clock`'s `du()` saturates.
-    if v.is_nan() {
-        0.0
-    } else {
-        v.clamp(0.0, 1.0)
     }
 }
 

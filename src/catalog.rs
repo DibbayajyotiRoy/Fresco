@@ -10,8 +10,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-const SUPABASE_URL: &str = "https://mmoxgmvrpiaflfnsrynx.supabase.co";
-const ANON_KEY: &str = "sb_publishable_eWKJzAuME5rstSxGyCBoHA_8hrTwkQM";
+use crate::supabase::{with_key, URL};
 
 /// One published catalog item, as served by PostgREST.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,16 +41,14 @@ pub struct CatalogItem {
 pub fn catalog_url() -> String {
     std::env::var("FRESCO_CATALOG_URL").unwrap_or_else(|_| {
         format!(
-            "{SUPABASE_URL}/rest/v1/catalog_items?select=*&published=eq.true&order=created_at.desc"
+            "{URL}/rest/v1/catalog_items?select=*&published=eq.true&order=created_at.desc"
         )
     })
 }
 
 /// Fetch the catalog. Blocking — call from a worker thread.
 pub fn fetch(url: &str) -> Result<Vec<CatalogItem>> {
-    let items: Vec<CatalogItem> = ureq::get(url)
-        .set("apikey", ANON_KEY)
-        .set("Authorization", &format!("Bearer {ANON_KEY}"))
+    let items: Vec<CatalogItem> = with_key(ureq::get(url))
         .timeout(std::time::Duration::from_secs(15))
         .call()
         .context("fetching catalog")?
@@ -80,9 +77,7 @@ pub fn record_install(item_id: &str) {
     if std::env::var("FRESCO_CATALOG_URL").is_ok() {
         return;
     }
-    let _ = ureq::post(&format!("{SUPABASE_URL}/rest/v1/rpc/catalog_count_install"))
-        .set("apikey", ANON_KEY)
-        .set("Authorization", &format!("Bearer {ANON_KEY}"))
+    let _ = with_key(ureq::post(&format!("{URL}/rest/v1/rpc/catalog_count_install")))
         .set("Content-Type", "application/json")
         .timeout(std::time::Duration::from_secs(10))
         .send_json(serde_json::json!({ "item": item_id }));

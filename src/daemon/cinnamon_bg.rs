@@ -34,14 +34,13 @@
 //! `start_with_retries` and the panic-safety net around the callers in
 //! `daemon::mod`'s Wayland loop.
 
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const BUS_NAME: &str = "org.Cinnamon.Background";
 const OBJECT_PATH: &str = "/org/Cinnamon/Background";
 const IFACE: &str = "org.Cinnamon.Background";
-const CALL_TIMEOUT_SECS: &str = "2";
+const CALL_TIMEOUT_SECS: u32 = 2;
 
 /// Debounce: wait this long after the *last* newly-confirmed player before
 /// acting, so a burst of spawns (all outputs starting at once, or a hotplug
@@ -384,7 +383,7 @@ fn restack() -> RestackOutcome {
 /// never-leave-it-dead invariant applies to.
 fn start_with_retries(context: &str) -> bool {
     for attempt in 1..=START_RETRIES {
-        match call_start() {
+        match gdbus_call(BUS_NAME, OBJECT_PATH, &format!("{IFACE}.Start"), &[]).map(|_| ()) {
             Ok(()) => return true,
             Err(e) => log::warn!(
                 "cinnamon: [{context}] Start attempt {attempt}/{START_RETRIES} failed: {e}"
@@ -401,28 +400,18 @@ fn start_with_retries(context: &str) -> bool {
 // gdbus plumbing
 // ---------------------------------------------------------------------------
 
-/// Runs `gdbus call`, returning trimmed stdout on success or a short,
-/// human-readable failure description (trimmed stderr if `gdbus` produced
-/// any, else the exit status, else why the process couldn't even be spawned)
-/// on failure — so callers can log *why* a call failed, not just that it did.
+/// `gdbus call --session` with this module's timeout. On failure the reason
+/// (stderr, exit status or spawn error) is what callers log, so the shared
+/// helper's `Err` is returned as-is.
 fn gdbus_call(dest: &str, path: &str, method: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("gdbus")
-        .args(["call", "--session", "--timeout", CALL_TIMEOUT_SECS])
-        .args(["--dest", dest, "--object-path", path, "--method", method])
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("couldn't run gdbus: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("gdbus exited with {}", out.status)
-        } else {
-            stderr
-        });
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    crate::cli::gdbus_call(
+        crate::cli::Bus::Session,
+        Some(CALL_TIMEOUT_SECS),
+        dest,
+        path,
+        method,
+        args,
+    )
 }
 
 /// `NameHasOwner` — `Err` only if the call itself couldn't be made (no
@@ -461,10 +450,6 @@ fn get_state() -> Option<u32> {
     )
     .ok()
     .and_then(|out| parse_state_reply(&out))
-}
-
-fn call_start() -> Result<(), String> {
-    gdbus_call(BUS_NAME, OBJECT_PATH, &format!("{IFACE}.Start"), &[]).map(|_| ())
 }
 
 /// Rate-limited warning for a probe that couldn't even be made (as opposed to
@@ -589,6 +574,7 @@ fn parse_state_reply(out: &str) -> Option<u32> {
 mod tests {
     use super::*;
     use crate::capability::Capability;
+    use std::process::Command;
 
     #[test]
     fn parses_pid_reply() {

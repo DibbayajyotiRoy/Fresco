@@ -528,7 +528,7 @@ pub fn arc_gauge(c: &mut Canvas, area: Rect, value: f32, t: &Theme) -> bool {
 ///
 /// `0.41 → "41%"`. Non-finite is zero and anything outside `0..=1` clamps, so
 /// the readout can never disagree with the arc beside it.
-fn percent_into(buf: &mut [u8; 4], fraction: f32) -> &str {
+pub(crate) fn percent_into(buf: &mut [u8; 4], fraction: f32) -> &str {
     let p = if fraction.is_finite() {
         (fraction * 100.0).round().clamp(0.0, 100.0) as u32
     } else {

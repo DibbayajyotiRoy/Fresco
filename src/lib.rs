@@ -52,6 +52,14 @@ pub const APP_NAME: &str = "Fresco";
 /// WM_CLASS of wallpaper windows, so users/extensions can target them.
 pub const WALLPAPER_WM_CLASS: &str = "fresco-wallpaper";
 
+/// Seconds since the Unix epoch; 0 if the clock is set before it.
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// True when running inside a Flatpak sandbox. Several host-facing paths
 /// (autostart, the daemon launch command) differ in that case.
 pub fn is_flatpak() -> bool {
@@ -67,6 +75,19 @@ pub fn is_flatpak() -> bool {
 /// before setting it and hold `_guard` until it removes it again.
 #[cfg(all(test, feature = "daemon"))]
 pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A fresh, empty directory under `std::env::temp_dir()` for one test, named
+/// by `tag` plus the pid and a per-process counter so no two calls share one.
+/// Never under `~/.config` or `~/.local`.
+#[cfg(test)]
+pub(crate) fn test_tempdir(tag: &str) -> std::path::PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("fresco-test-{tag}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
 
 /// Absolute locations to look for the **bundled** mpvpaper, in priority order.
 /// Fresco ships it under `<prefix>/lib/fresco/mpvpaper` (e.g. `/usr/lib/fresco`
@@ -230,11 +251,6 @@ fn mpvpaper_probe(path: &std::path::Path) -> Probe {
     Probe::Loads(mpvpaper_version_from_help(&String::from_utf8_lossy(
         &out.stdout,
     )))
-}
-
-/// Whether this mpvpaper binary can actually run here.
-pub fn mpvpaper_runnable(path: &std::path::Path) -> bool {
-    !matches!(mpvpaper_probe(path), Probe::Unloadable)
 }
 
 /// Pick the best of several probed candidates, given in priority order.

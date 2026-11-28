@@ -36,6 +36,7 @@ use std::io::Read;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
+use crate::artwork::percent_decode;
 use crate::config::{self, LyricAnchor};
 use crate::lyrics::{self, Anchor, LrcLine};
 use crate::mpris::{NowPlaying, PlaybackStatus};
@@ -152,39 +153,6 @@ fn file_url_to_path(url: &str) -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(OsString::from_vec(bytes)))
-}
-
-/// `%XX` → the byte it names, everything else verbatim.
-///
-/// A stray `%` that is not followed by two hex digits is kept as a literal `%`
-/// rather than dropped: players do emit under-encoded URLs, and a filename with
-/// a real `%` in it is far more likely than a truncated escape.
-fn percent_decode(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(hi), Some(lo)) = (hex_nibble(b[i + 1]), hex_nibble(b[i + 2])) {
-                out.push(hi * 16 + lo);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    out
-}
-
-/// One hex digit's value, either case.
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// One metadata field → one safe path component.

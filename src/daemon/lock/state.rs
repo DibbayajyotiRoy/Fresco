@@ -469,30 +469,19 @@ fn parse_object_path_reply(out: &str) -> Option<String> {
 
 /// `gdbus --timeout`, seconds — short enough that a wedged/absent logind
 /// cannot hold up daemon startup. Matches `userinfo.rs`'s own constant.
-const CALL_TIMEOUT_SECS: &str = "2";
+const CALL_TIMEOUT_SECS: u32 = 2;
 
 fn gdbus_call_session_path(method: &str, arg: &str) -> Option<String> {
-    let out = Command::new("gdbus")
-        .args(["call", "--system", "--timeout", CALL_TIMEOUT_SECS])
-        .args([
-            "--dest",
-            "org.freedesktop.login1",
-            "--object-path",
-            "/org/freedesktop/login1",
-        ])
-        .args([
-            "--method",
-            &format!("org.freedesktop.login1.Manager.{method}"),
-            arg,
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    parse_object_path_reply(&String::from_utf8_lossy(&out.stdout))
+    let out = crate::cli::gdbus_call(
+        crate::cli::Bus::System,
+        Some(CALL_TIMEOUT_SECS),
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        &format!("org.freedesktop.login1.Manager.{method}"),
+        &[arg],
+    )
+    .ok()?;
+    parse_object_path_reply(&out)
 }
 
 /// The session path inside a `Properties.Get ... Display` reply such as
@@ -514,23 +503,16 @@ fn resolve_display_session_path() -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let uid = std::fs::metadata("/proc/self").ok()?.uid().to_string();
     let user = gdbus_call_session_path("GetUser", &uid)?;
-    let out = Command::new("gdbus")
-        .args(["call", "--system", "--timeout", CALL_TIMEOUT_SECS])
-        .args(["--dest", "org.freedesktop.login1", "--object-path", &user])
-        .args([
-            "--method",
-            "org.freedesktop.DBus.Properties.Get",
-            "org.freedesktop.login1.User",
-            "Display",
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    parse_display_session_reply(&String::from_utf8_lossy(&out.stdout))
+    let out = crate::cli::gdbus_call(
+        crate::cli::Bus::System,
+        Some(CALL_TIMEOUT_SECS),
+        "org.freedesktop.login1",
+        &user,
+        "org.freedesktop.DBus.Properties.Get",
+        &["org.freedesktop.login1.User", "Display"],
+    )
+    .ok()?;
+    parse_display_session_reply(&out)
 }
 
 /// Resolve our own logind session object path: `Manager.GetSession` on

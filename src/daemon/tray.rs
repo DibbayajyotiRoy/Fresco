@@ -26,6 +26,7 @@ use ksni::Tray;
 use crate::config::Config;
 use crate::ipc::{request, Request, Response};
 use crate::t;
+use super::notifier::launch_gui;
 
 /// How often the tray refreshes its pause label from daemon status.
 const STATUS_POLL: Duration = Duration::from_secs(2);
@@ -86,9 +87,7 @@ impl Tray for FrescoTray {
             StandardItem {
                 label: t!("Next wallpaper").into(),
                 activate: Box::new(|_: &mut FrescoTray| {
-                    if let Err(e) = spawn_fresco(&["next"]) {
-                        log::warn!("tray: failed to launch 'fresco next': {e:#}");
-                    }
+                    launch_gui(&["next"]);
                 }),
                 ..Default::default()
             }
@@ -96,9 +95,7 @@ impl Tray for FrescoTray {
             StandardItem {
                 label: t!("Random wallpaper").into(),
                 activate: Box::new(|_: &mut FrescoTray| {
-                    if let Err(e) = spawn_fresco(&["random"]) {
-                        log::warn!("tray: failed to launch 'fresco random': {e:#}");
-                    }
+                    launch_gui(&["random"]);
                 }),
                 ..Default::default()
             }
@@ -118,9 +115,7 @@ impl Tray for FrescoTray {
             StandardItem {
                 label: t!("Open main window").into(),
                 activate: Box::new(|_: &mut FrescoTray| {
-                    if let Err(e) = spawn_fresco(&[]) {
-                        log::warn!("tray: failed to launch Fresco: {e:#}");
-                    }
+                    launch_gui(&[]);
                 }),
                 ..Default::default()
             }
@@ -237,14 +232,6 @@ fn fresco_icon_installed() -> bool {
             .unwrap_or_default(),
     ];
     candidates.iter().any(|p| p.exists())
-}
-
-/// Launch the `fresco` binary with the given arguments.
-fn spawn_fresco(args: &[&str]) -> anyhow::Result<()> {
-    let mut cmd = std::process::Command::new("fresco");
-    cmd.args(args);
-    cmd.spawn()?;
-    Ok(())
 }
 
 /// Flip performance mode the way the app's menu switch does: save the flag,

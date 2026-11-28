@@ -68,6 +68,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     failing, since Mint's update manager often holds the lock.
   - An offline start no longer hides updates for 24 hours, and a rate-limited
     check now says so instead of blaming your connection.
+- **X11 window tools see Fresco's PID** (#163). The wallpaper window now sets `_NET_WM_PID` and `WM_CLIENT_MACHINE`, so screenshot and window tools such as eSearch work while Fresco runs.
 
 ## [1.1.55] — 2026-11-11
 

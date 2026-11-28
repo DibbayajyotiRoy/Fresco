@@ -482,6 +482,7 @@ fn run(desktop: Desktop, rx: Receiver<Cmd>, ready: &Sender<Result<Window, String
         0,
         &CreateWindowAux::new().override_redirect(1),
     )?;
+    x11win::set_pid_props(&conn, wake)?;
     // Stacking changes arrive as property changes on the root. On Deepin the
     // window manager's frames are watched too: KWin restacks them (which we
     // hear as a configure) before it updates the property.

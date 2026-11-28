@@ -144,8 +144,12 @@ fn layout(fonts: &mut FontStack, t: &Theme, d: &BatteryData, scale: f32) -> Layo
     // forever. Floored at `micro` so the original, pre-lock-scene chip is
     // pixel-identical at the default size.
     let text_size = (h * 0.5).max(Step::Micro.size());
-    let run = typo::mono_run(percent_into(&mut buf, percent_of(d) as f32 / 100.0), text_size, fonts)
-        .color(t.accent_ink);
+    let run = typo::mono_run(
+        percent_into(&mut buf, percent_of(d) as f32 / 100.0),
+        text_size,
+        fonts,
+    )
+    .color(t.accent_ink);
     let text_w = fonts.measure(&run, scale).width;
 
     let w = pad_x * 2.0 + bolt_w + glyph_w + gap + text_w;
@@ -202,8 +206,12 @@ pub fn draw_at(c: &mut Canvas, fonts: &mut FontStack, t: &Theme, d: &BatteryData
     x += l.glyph_w + l.gap;
 
     let mut buf = [0u8; 4];
-    let run = typo::mono_run(percent_into(&mut buf, percent_of(d) as f32 / 100.0), l.text_size, fonts)
-        .color(t.accent_ink);
+    let run = typo::mono_run(
+        percent_into(&mut buf, percent_of(d) as f32 / 100.0),
+        l.text_size,
+        fonts,
+    )
+    .color(t.accent_ink);
     let m = fonts.measure(&run, c.scale());
     let ty = cy - m.height / 2.0;
     c.text(fonts, &run, Point::new(x, ty));

@@ -235,7 +235,15 @@ pub(super) fn gdbus_call_on(
     iface_method: &str,
     args: &[&str],
 ) -> Option<String> {
-    crate::cli::gdbus_call(bus, Some(GDBUS_TIMEOUT_SECS), dest, path, iface_method, args).ok()
+    crate::cli::gdbus_call(
+        bus,
+        Some(GDBUS_TIMEOUT_SECS),
+        dest,
+        path,
+        iface_method,
+        args,
+    )
+    .ok()
 }
 
 /// [`gdbus_call_on`] with `file` as the child's stdin: put `@h 0` among `args`

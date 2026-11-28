@@ -23,10 +23,10 @@ use ksni::blocking::TrayMethods;
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
 use ksni::{Icon, Tray};
 
+use super::notifier::launch_gui;
 use super::notifier::open_url;
 use crate::config::Config;
 use crate::ipc::{request, Request, Response};
-use super::notifier::launch_gui;
 use crate::{t, DONATE_URL};
 
 /// How often the tray refreshes its pause label from daemon status.

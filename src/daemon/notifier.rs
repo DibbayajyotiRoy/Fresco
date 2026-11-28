@@ -500,7 +500,14 @@ pub(super) fn launch_gui(args: &[&str]) {
         cmd.args(args);
         cmd.spawn()
     } else {
-        let fresco = std::env::current_exe().map(|mut p| { p.set_file_name("fresco"); p }).ok().filter(|p| p.exists()).unwrap_or_else(|| std::path::PathBuf::from("fresco"));
+        let fresco = std::env::current_exe()
+            .map(|mut p| {
+                p.set_file_name("fresco");
+                p
+            })
+            .ok()
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| std::path::PathBuf::from("fresco"));
         std::process::Command::new(fresco).args(args).spawn()
     };
     if let Err(e) = result {

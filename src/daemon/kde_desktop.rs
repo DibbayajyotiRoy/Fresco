@@ -367,7 +367,14 @@ fn restore_script(saved: &Saved) -> String {
 /// Run `script` in plasmashell; returns what it `print()`ed.
 fn evaluate(script: &str) -> Result<String, String> {
     let arg = overview::gvariant_string_literal(script);
-    let mut cmd = gdbus_command(Bus::Session, Some(10), DEST, OBJECT, METHOD, &[arg.as_str()]);
+    let mut cmd = gdbus_command(
+        Bus::Session,
+        Some(10),
+        DEST,
+        OBJECT,
+        METHOD,
+        &[arg.as_str()],
+    );
     let (ok, stdout, stderr) = kde::run_bounded(&mut cmd, SCRIPT_TIMEOUT + Duration::from_secs(2))?;
     if ok {
         Ok(stdout)

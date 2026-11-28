@@ -7845,11 +7845,7 @@ pub(crate) fn table_labels<T>(table: &[(T, &'static str)]) -> Vec<&'static str> 
 
 /// Fill a combo row from a label table and park it on `cur`. The two calls
 /// always go together; see [`table_labels`] and [`table_index`].
-fn set_table_row<T: Copy + PartialEq>(
-    row: &adw::ComboRow,
-    table: &[(T, &'static str)],
-    cur: T,
-) {
+fn set_table_row<T: Copy + PartialEq>(row: &adw::ComboRow, table: &[(T, &'static str)], cur: T) {
     row.set_model(Some(&gtk4::StringList::new(&table_labels(table))));
     row.set_selected(table_index(table, cur));
 }

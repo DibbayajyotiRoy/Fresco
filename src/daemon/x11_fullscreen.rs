@@ -202,10 +202,7 @@ pub fn active_connector<C: Connection>(
         .iter()
         .find(|m| {
             let (mx, my) = (i32::from(m.x), i32::from(m.y));
-            px >= mx
-                && px < mx + i32::from(m.width)
-                && py >= my
-                && py < my + i32::from(m.height)
+            px >= mx && px < mx + i32::from(m.width) && py >= my && py < my + i32::from(m.height)
         })
         .map(|m| m.connector.clone())
 }
@@ -213,7 +210,14 @@ pub fn active_connector<C: Connection>(
 /// `_NET_ACTIVE_WINDOW` on the root, or `None` when unset (0) or absent.
 fn active_window<C: Connection>(conn: &C, root: Window, atoms: &Atoms) -> Option<Window> {
     let reply = conn
-        .get_property(false, root, atoms._NET_ACTIVE_WINDOW, AtomEnum::WINDOW, 0, 1)
+        .get_property(
+            false,
+            root,
+            atoms._NET_ACTIVE_WINDOW,
+            AtomEnum::WINDOW,
+            0,
+            1,
+        )
         .ok()?
         .reply()
         .ok()?;
@@ -825,7 +829,10 @@ mod tests {
     fn clip_keeps_only_the_monitor_part() {
         let b = mon("B", 1920, 0, 1920, 1080);
         // A window straddling the boundary counts only its half on B.
-        assert_eq!(clip_rect((1000, 0, 2500, 500), &b), Some((1920, 0, 2500, 500)));
+        assert_eq!(
+            clip_rect((1000, 0, 2500, 500), &b),
+            Some((1920, 0, 2500, 500))
+        );
         assert_eq!(clip_rect((0, 0, 1920, 1080), &b), None);
     }
 }

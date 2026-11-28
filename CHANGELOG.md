@@ -6,9 +6,131 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.56] — 2026-11-19
+
 ### Added
-- **One "Performance mode" switch for gaming and older PCs.** It is in the
-  menu's behaviour list in the app and in the tray icon's menu (and is
+- **Change wallpaper automatically.** Pick how often the wallpaper changes
+  (1 minute to 1 day), whether to shuffle, and which collection or linked
+  folder to draw from, in Advanced. Turn it on or off from Behavior. Each video
+  stays up for the whole interval, however short the clip is.
+- **A wallpaper per workspace** on X11 desktops, sway and Hyprland (#124). Set
+  one for each virtual desktop in Advanced; switching workspaces switches the
+  wallpaper, with its transition.
+- **Day/night schedule with folders** (#130). Each part of the day can pick a
+  random wallpaper from a collection or folder instead of one fixed wallpaper,
+  and keeps it until the next part of the day.
+- **Smooth loop** (#10). An optional fade through black at the loop point for
+  videos that don't loop seamlessly. Turn it on per wallpaper in the editor.
+- **Make seamless loop** (#10). A card-menu action that re-encodes a copy of a
+  video with a crossfade at the loop point, sound included, so it loops without
+  a jump. Needs ffmpeg; the original is kept and "Revert to original" undoes it.
+- **Per-wallpaper transition "Default"** (#129). A wallpaper can follow the
+  global transition, or set "None" to override it.
+- **Deepin V20 and UOS 20 support.** A new `fresco-legacy` `.deb` built on
+  Debian 10 (glibc 2.28) with its own GTK 4 and libadwaita, for systems that
+  ship neither. The in-app updater keeps it on the legacy package.
+- **Discord community.** A "Join the Discord community" link in Help &
+  feedback, About, the website and the README.
+
+### Changed
+- **Switching between an image and a video uses the transition on Wayland**
+  (#129), instead of cutting straight to the new wallpaper.
+
+### Fixed
+- **Smooth playback on high-refresh monitors (144–300 Hz)** (#132). Muted video
+  wallpapers (the default) forced mpv's `display-resample` sync, which gives an
+  uneven frame cadence on 144 Hz+ panels and looked like stop-motion at 30/60
+  fps. The override is gone, and the decoder thread count is back to auto.
+- **Settings windows and dialogs can be resized on sway** and other tiling
+  compositors (#147).
+- **XFCE: the desktop selection box stays see-through** over the video
+  wallpaper instead of turning into an opaque dark rectangle (#123).
+- **The in-app updater works on Linux Mint.**
+  - "Update now" from a notification now opens Fresco's update dialog. It used
+    to run the installer from the background daemon, where the password prompt
+    could not appear on some desktops, and the failure only reached the log.
+  - "Check for updates" works again after you clicked "Later" on that version.
+  - Installs wait up to two minutes for a busy package manager instead of
+    failing, since Mint's update manager often holds the lock.
+  - An offline start no longer hides updates for 24 hours, and a rate-limited
+    check now says so instead of blaming your connection.
+
+## [1.1.55] — 2026-11-11
+
+### Added
+- **A package for every distro family on each release.** Besides the `.deb`,
+  releases now carry a Fedora/RHEL-family `.rpm`
+  (`fresco-<ver>-1.x86_64.rpm`) and an Arch-family `.pkg.tar.zst`
+  (`fresco-bin-<ver>-1-x86_64.pkg.tar.zst`).
+- **The in-app updater now covers Arch-family and Fedora/RHEL-family
+  systems.** It installs the matching release package with `pacman -U` or
+  `dnf`/`yum` instead of only `apt`. Manual-update prompts show the right
+  command for your distro (`yay -Syu fresco-bin` or `sudo dnf install ./fresco-*.x86_64.rpm`)
+  rather than the Debian-only installer. The installer script explains the
+  right route on Arch and Fedora instead of stopping at a dead end.
+- **`fresco pick`: a quick wallpaper picker you can bind to a key.** It opens a
+  small search-and-choose window listing the same wallpapers as
+  `fresco next`/`prev`/`random`; type to filter, Enter applies, Esc closes.
+  Apps cannot grab global shortcuts on Wayland, so bind the command in your
+  desktop or compositor settings (examples for Sway, Hyprland, GNOME, KDE and
+  COSMIC are in `fresco --help`).
+- **Low memory mode switch** on the Behavior page. It shrinks the video
+  buffers for machines with little RAM (the setting already existed in
+  `config.toml`; it was not reachable from the app). The saving is modest:
+  most of Fresco's memory is the video decoder, not the buffers.
+- **A default transition for all wallpapers** (issue #129). Pick one under
+  Advanced > Default transition; a wallpaper that sets its own transition keeps
+  it.
+- **Tray menu: Previous wallpaper and Settings entries**, and a **Support
+  Fresco (Ko-fi)** entry. The main window menu has the same optional Ko-fi
+  entry, opening the Ko-fi page in your browser. Nothing is sent or shown
+  otherwise.
+- The README and the website now link a Romanian video tutorial by 78_Maty.
+
+### Changed
+- **The wallpaper resumes faster after a fullscreen or maximized window
+  closes on X11.** The check ran every two seconds and now runs every quarter
+  of a second. In a headless test the median wait fell from about 1.1 s to
+  about 0.2 s.
+- **Telemetry counts real installs only.** Debug builds and CI runs (or any run
+  with `CI`, `GITHUB_ACTIONS` or `FRESCO_NO_TELEMETRY` set) no longer send the
+  install heartbeat, feature events, error reports, or the catalog install
+  count. The `channel` field now reports the packaging a release build was
+  tagged with (`deb`, `rpm`, `arch`, `aur-source`, `aur-bin`, `flatpak`,
+  `tarball`), falling back to runtime detection for untagged builds.
+
+### Fixed
+- **The tray icon works in swaybar** (issue #128). A left click now opens the
+  main window (swaybar does not show the menu), and the icon is embedded so it
+  no longer depends on the host finding it in an icon theme.
+- **"Updater script not found" no longer appears** on installs without the
+  bundled updater (cargo, tarball). Update now falls back to the manual
+  instructions instead of failing.
+- **On Deepin V20 / Debian 10, `fresco` now explains what is missing** instead
+  of failing with a raw `libadwaita-1.so.0: cannot open shared object file`
+  error. The app needs GTK 4 and libadwaita, which those systems do not
+  provide; the message names the library and the releases page. The real
+  binary moved to `/usr/bin/fresco-bin`.
+
+## [1.1.54] — 2026-11-01
+
+### Fixed
+- **GNOME X11 wallpaper windows no longer declare `_NET_WM_STATE_BELOW`**,
+  which fixes desktop icons disappearing on Zorin/GNOME X11 (issue #116).
+- Relaxed the `.deb` dependencies for the Deepin store: `libgtk-4-1`,
+  `libadwaita-1-0` and `libgtk-4-media-gstreamer` are now `Recommends` instead
+  of `Depends`, so the package installs on Deepin V20 where those packages are
+  unavailable.
+- **The remaining modal dialogs no longer stretch or jump when you click
+  outside them** (issue #100). The first fix covered the glass-style modals and
+  the Lock Screen windows; the Advanced settings window and the audio-visualiser
+  consent dialog were still resizable and are now fixed.
+
+## [1.1.53] — 2026-10-28
+
+### Added
+- **One "Performance mode" switch for gaming and older PCs** (PR #104). It is
+  in the menu's behaviour list in the app and in the tray icon's menu (and is
   `performance_mode = true` in `config.toml`). While it is on, Fresco turns
   off the widgets (lyrics, clocks, world clock, audio visualiser, album art)
   and stops listening to the sound output, uses the lightest video scaling and
@@ -17,10 +139,65 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   previews when you hover a card, and holds the automatic wallpaper change. It
   only overrides your settings while it is on: none of them is rewritten, so
   turning it off brings every widget and setting back exactly as you left it.
+  Switching it from the tray moves the switch in an open Fresco window and
+  turns the hover previews off or back on with it.
+- **A switch to hide the tray icon** (PR #103). Menu, Behavior, "Show icon in
+  the system tray" does what `tray_icon = false` in `config.toml` did, and the
+  icon now appears or disappears at once, without restarting the background
+  process, while the wallpaper keeps playing.
+- **The tray menu is translated** (PR #103, issue #98). Its words were English
+  in every language; they are now in all 13 translations. Simplified Chinese
+  follows the wording suggested in the issue.
+
+### Changed
+- **Tray "Quit" now means "until next login", like Wallpaper Engine's** (PRs
+  #103, #106; issue #98). The item is called "Quit Fresco (until next login)":
+  it stops the wallpaper and puts your desktop's own background back right
+  away, but leaves the wallpaper switched on, so "Restore on login" starts it
+  again at the next login. "Stop wallpaper" is still the permanent stop. Before,
+  Quit left the app showing the wallpaper as playing when nothing was running.
+  Now a card in the library is shown as playing only while the background
+  process is really running, and the status pill reads "Not running" under a
+  small "RESUMES AT NEXT LOGIN" label, with a Start button. If "Restore on
+  login" is off the label is left out, because logging in would not bring the
+  wallpaper back, and a wallpaper you stopped with Stop is just "Not running".
+  A fresh install with no wallpaper chosen yet shows the idle pill, not that
+  label.
+
+- **The lock screen no longer needs the desktop wallpaper.** Fresco's lock
+  screen (wallpaper and widgets) used to work only while the desktop wallpaper
+  was running: stopping the wallpaper, from the app or from the tray icon,
+  ended the background process and the lock screen went with it. With the
+  lock screen switched on, Stop now takes only the desktop wallpaper off and
+  gives you back your own desktop background, while the process keeps running
+  for the lock screen with no wallpaper window, no widgets and next to no CPU.
+  Switching the lock screen on while nothing is running starts it, switching
+  it off while the desktop wallpaper is off ends it, the tray's "Quit" still
+  quits, and the app's status pill reads "LOCK SCREEN ONLY" in that state.
+  Stopping the wallpaper no longer forgets the wallpaper the lock screen
+  follows. On GNOME, Cinnamon, MATE and COSMIC without live lock-screen
+  support the lock screen *is* the desktop background, so with the desktop
+  wallpaper off it keeps showing your own background. On COSMIC with live
+  lock-screen support the lock-screen video is started when the screen locks
+  and stopped when it unlocks. With the desktop wallpaper off, the lock
+  screen's Lyrics and Visualizer widgets do nothing (they are desktop
+  overlays); its other widgets work as usual.
+
+- **The tray icon is now a monochrome symbolic icon** that follows the panel's
+  colours, like the other tray icons, instead of the full-colour app icon.
 
 ### Fixed
-- **Fresco no longer burns a CPU core while your screen is locked.** On a
-  locked session the background process woke up about a thousand times a
+- **Closing Fresco no longer drops the live wallpaper back to a still image**
+  (PR #102). The background process was started as a child of the app, so
+  anything that ended the app ended the wallpaper too: Ctrl+C, closing the
+  terminal Fresco was started from, or a desktop that launches apps as systemd
+  units and kills the whole unit when the app goes. It now starts in a session
+  and, where a systemd user manager is running, a systemd scope of its own, so
+  it outlives the app. If that scope cannot be created, or the process does not
+  come up within the startup timeout, Fresco retries once with a plain start
+  (PR #109). Stop in the app, and the update relaunch, still end it as before.
+- **Fresco no longer burns a CPU core while your screen is locked** (PR #107).
+  On a locked session the background process woke up about a thousand times a
   second, and with the lock-screen live-video setting on COSMIC each of those
   wake-ups also re-read the battery's files, which came to roughly 29,000 file
   reads a second. A laptop left locked for hours used about a fifth of a core
@@ -28,13 +205,75 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   normal tenth of a second instead of waiting for a clock that cannot move.
   The same busy-wait happened whenever the widgets were set to a monitor that
   is not plugged in. The battery state is also looked up at most once every
-  two seconds.
-- **Widgets are no longer drawn while a window covers the screen.** With
-  "pause when an app covers the screen" on, the wallpaper video paused but the
-  clock, lyrics and audio visualiser kept being rendered to pictures nobody
-  could see. They now stop while every screen is covered and catch up the
-  moment one is uncovered. An idle desktop with a maximised window drops from
-  about 1% of a core to about 0.1%.
+  two seconds. In a test setup with a stand-in COSMIC compositor, the locked
+  case went from about 22% of a core to about 0.2%.
+- **Widgets are no longer drawn while a window covers the screen** (PR #107).
+  With "pause when an app covers the screen" on, the wallpaper video paused
+  but the clock, lyrics and audio visualiser kept being rendered to pictures
+  nobody could see. They now stop while every screen is covered and catch up
+  the moment one is uncovered. An idle desktop with a maximised window drops
+  from about 1% of a core to about 0.1%.
+- **Deepin 25: black desktop after logging out and back in** (PR #103, issue
+  #98). When the wallpaper started before Deepin's desktop window existed,
+  Fresco picked a way of drawing that Deepin composites onto black, and never
+  looked again. It now rebuilds the stacking once the desktop window appears.
+  Not yet confirmed on a real Deepin session.
+- **The status pill shows the name you gave the wallpaper** (PR #101, issue
+  #99). It used to show the stored file name (`动画2-42054c1530dc`) while the
+  library card showed your name ("自在"). Renaming a card now updates the pill
+  in about half a second, and the full file name is in its tooltip.
+  `fresco status` and `fresco doctor` still print the file name, and a playlist
+  or slideshow still shows its own label.
+- **Dialogs no longer stretch and jump when you click the main window**
+  (PRs #105, #108, issue #100). Fresco's dialogs carried a large soft shadow
+  that GTK counts as part of the window, so around each dialog there was an
+  invisible band, over the main window, in which a click was treated as the
+  start of a resize. On Deepin's window manager that stretched the dialog
+  toward the click. The shadow is now small (the Lock Screen, Browse and
+  Advanced windows too), which removes the band; the dialogs lose their wide
+  soft halo and keep a tight shadow. Not yet confirmed on a real Deepin
+  session.
+- **The Browse window no longer grows to about 1750 pixels wide** when the
+  wallpaper catalog cannot be loaded; the error message now wraps (PR #108).
+- **A slow answer from the background process no longer flips the status pill
+  to "Not running"** and rebuilds the library grid; only a missing process
+  counts as not running (PR #108).
+- **Tray fixes** (PR #109). Pause/Resume now changes at once and a second click
+  sends Resume, not Pause again. Open main window, Next and Random start the
+  `fresco` that sits next to the running background process, so a development
+  or staged build no longer opens a different version from `/usr/bin`.
+- **Low-memory mode decodes with two threads again** (PR #109). The video
+  player's "low-latency" profile was resetting it to one. In low-memory or
+  Performance mode a 4K video also no longer raises the read-ahead cache to
+  64 MiB.
+- **X11 auto-pause no longer confuses the desktop background with a covering
+  app** (issue #117). On Deepin and other desktops, dde-shell's desktop window
+  (and any `_NET_WM_WINDOW_TYPE_DESKTOP` or `_NET_WM_WINDOW_TYPE_DOCK` window)
+  was counted as covering the screen, so "Pause when an app covers the screen"
+  and Performance mode paused the wallpaper even when no app was open. The
+  daemon now ignores those window types and also skips
+  `_NET_WM_STATE_SKIP_PAGER` windows. Maximised windows are still treated as
+  covering, so a maximised browser now pauses the wallpaper without requiring
+  true fullscreen.
+
+### Notes for testers
+Not yet confirmed on real hardware, and the most useful things to check:
+- **Deepin 25 (X11).** Log out and back in with the wallpaper on: the desktop
+  should show the wallpaper, not black. Click the main window while a dialog is
+  open: the dialog should stay where it is. Both fixes are based on reading
+  the code and GTK's behaviour, not on a Deepin session.
+- **Closing the app.** Close Fresco from its window, with Ctrl+C in a terminal,
+  and by closing that terminal, on GNOME, KDE and Deepin with the `.deb`: the
+  wallpaper should keep playing every time.
+- **The tray.** On a desktop with a tray, check Quit (the desktop's own
+  background comes back, and the wallpaper returns at the next login), Stop
+  (stays stopped), the new tray-icon switch, and Performance mode from the
+  tray. The pill and library after a real Quit have only been tested in code.
+- **Performance mode and the CPU numbers.** Measured in a test setup with a
+  stand-in compositor, not on a live desktop; a long lock on a real laptop is
+  the check that matters.
+- **Windows and dialogs.** The Browse, Advanced and status-pill changes were not
+  hand-checked in a live GTK session.
 
 ## [1.1.52] — 2026-10-25
 
@@ -747,6 +986,8 @@ icons.
   the matching desktop locale automatically.
 
 ### Fixed
+- **Modal secondary windows are now non-resizable, preventing the
+  stretch-and-jump bug when clicking outside them on Deepin/KWin** (issue #100).
 - **A Wayland video/GIF wallpaper that keeps failing to start now says why,
   tells you instead of quietly holding a still frame, and tries again on its
   own.** mpvpaper prints every one of its own errors — and mpv's — to

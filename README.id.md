@@ -12,6 +12,7 @@
 [![Lisensi GPL-3.0-or-later](https://img.shields.io/github/license/DibbayajyotiRoy/fresco?style=flat-square)](LICENSE)
 [![Status workflow publikasi](https://img.shields.io/github/actions/workflow/status/DibbayajyotiRoy/fresco/publish.yml?style=flat-square&label=publish)](https://github.com/DibbayajyotiRoy/fresco/actions/workflows/publish.yml)
 [![Bintang GitHub](https://img.shields.io/github/stars/DibbayajyotiRoy/fresco?style=flat-square)](https://github.com/DibbayajyotiRoy/fresco/stargazers)
+[![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/FASUnunRXU)
 
 [Situs web](https://fresco.dibbayajyoti.com) · [Instalasi](#instalasi) · [Lingkungan desktop yang didukung](#lingkungan-desktop-yang-didukung) · [Perbandingan](#perbandingan-fresco-dengan-wallpaper-engine-hidamari-komorebi-dan-mpvpaper) · [FAQ](#pertanyaan-yang-sering-diajukan-faq) · [Widget](#widget-desktop-lirik-jam-visualizer-dan-sampul-album) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/DibbayajyotiRoy/fresco/issues)
 
@@ -31,7 +32,7 @@ Fresco mengubah video, GIF, gambar, slideshow, atau daftar putar menjadi wallpap
 - **Kontrol:** aplikasinya sendiri, palet perintah Ctrl+K, serta `fresco next` / `fresco prev` / `fresco random` untuk pintasan keyboard.
 - **Instalasi:** paket `.deb` untuk Ubuntu, Debian, Linux Mint, Pop!_OS, elementary OS, Kali, dan Deepin (skrip satu baris, unduh manual, atau Toko Aplikasi Deepin); di Fedora, Arch, dan distro lain, bangun dari kode sumber — lihat [Instalasi](#instalasi).
 - **Lisensi:** gratis dan open source di bawah [GPL-3.0-or-later](LICENSE), tanpa iklan dan tanpa akun.
-- **Pengguna:** 3.000+ orang di 128 negara. Versi terbaru: 1.1.52.
+- **Pengguna:** 3.000+ orang di 128 negara. Versi terbaru: 1.1.53.
 
 ## Instalasi
 
@@ -474,7 +475,7 @@ Utas itu dikunci dengan tiket acak yang dibuat terpisah dari telemetri dan disim
 | **Lisensi** | [GPL-3.0-or-later](LICENSE) — gratis dan open source, tanpa iklan, tanpa akun |
 | **Bahasa dan stack** | Rust, GTK4 / libadwaita, libmpv; renderer mpvpaper bawaan paket di Wayland |
 | **Rilis pertama** | v0.0.1, Juni 2026 |
-| **Versi terbaru** | 1.1.52 (2026-10-25) — lihat [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) untuk yang terbaru |
+| **Versi terbaru** | 1.1.53 (2026-10-28) — lihat [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) untuk yang terbaru |
 | **Paket** | `.deb` (amd64), skrip instalasi satu baris, Toko Aplikasi Deepin; bangun dari kode sumber di tempat lain |
 | **Bahasa antarmuka** | Inggris ditambah 13 terjemahan: Tionghoa Sederhana, Rusia, Spanyol, Prancis, Jerman, Portugis (Brasil), Turki, Vietnam, Indonesia, Hindi, Bengali, Rumania, dan Arab |
 | **Pengguna** | 3.000+ orang di 128 negara |
@@ -484,7 +485,7 @@ Utas itu dikunci dengan tiket acak yang dibuat terpisah dari telemetri dan disim
 
 ## Kontribusi dan masukan
 
-Laporan bug, permintaan fitur, dan PR sangat diterima — buka [issue](https://github.com/DibbayajyotiRoy/fresco/issues), atau gunakan dialog masukan di dalam aplikasi. Lihat [CONTRIBUTING.md](CONTRIBUTING.md).
+Laporan bug, permintaan fitur, dan PR sangat diterima — buka [issue](https://github.com/DibbayajyotiRoy/fresco/issues), atau gunakan dialog masukan di dalam aplikasi. Lihat [CONTRIBUTING.md](CONTRIBUTING.md). Bergabunglah dengan [komunitas Discord](https://discord.gg/FASUnunRXU) untuk mengobrol dengan pengguna lain dan maintainer.
 
 ## Lisensi
 
@@ -492,4 +493,4 @@ Laporan bug, permintaan fitur, dan PR sangat diterima — buka [issue](https://g
 
 ---
 
-<sub>Fresco adalah aplikasi wallpaper hidup dan wallpaper video yang gratis dan open source untuk Linux (X11 dan Wayland), dengan widget lirik, jam, visualizer audio, dan sampul album yang digambar langsung di wallpaper. Fresco adalah alternatif native Wallpaper Engine untuk Linux sekaligus pendamping musik dan jam bagi alat seperti Conky. Dipakai oleh 3.000+ orang di 128 negara. Terakhir diperbarui: 2026-10-25.</sub>
+<sub>Fresco adalah aplikasi wallpaper hidup dan wallpaper video yang gratis dan open source untuk Linux (X11 dan Wayland), dengan widget lirik, jam, visualizer audio, dan sampul album yang digambar langsung di wallpaper. Fresco adalah alternatif native Wallpaper Engine untuk Linux sekaligus pendamping musik dan jam bagi alat seperti Conky. Dipakai oleh 3.000+ orang di 128 negara. Terakhir diperbarui: 2026-10-28.</sub>

@@ -12,6 +12,7 @@
 [![Giấy phép GPL-3.0-or-later](https://img.shields.io/github/license/DibbayajyotiRoy/fresco?style=flat-square)](LICENSE)
 [![Trạng thái workflow xuất bản](https://img.shields.io/github/actions/workflow/status/DibbayajyotiRoy/fresco/publish.yml?style=flat-square&label=publish)](https://github.com/DibbayajyotiRoy/fresco/actions/workflows/publish.yml)
 [![Sao trên GitHub](https://img.shields.io/github/stars/DibbayajyotiRoy/fresco?style=flat-square)](https://github.com/DibbayajyotiRoy/fresco/stargazers)
+[![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/FASUnunRXU)
 
 [Trang web](https://fresco.dibbayajyoti.com) · [Cài đặt](#cài-đặt) · [Môi trường được hỗ trợ](#môi-trường-được-hỗ-trợ) · [So sánh](#so-sánh-fresco-với-wallpaper-engine-hidamari-komorebi-và-mpvpaper) · [FAQ](#câu-hỏi-thường-gặp-faq) · [Widget](#widget-trên-màn-hình-nền-lời-bài-hát-đồng-hồ-hiệu-ứng-hình-ảnh-âm-thanh-và-ảnh-bìa-album) · [Nhật ký thay đổi](CHANGELOG.md) · [Issues](https://github.com/DibbayajyotiRoy/fresco/issues)
 
@@ -31,7 +32,7 @@ Fresco biến video, GIF, ảnh, trình chiếu hoặc danh sách phát thành h
 - **Điều khiển:** ứng dụng, bảng lệnh Ctrl+K, cùng `fresco next` / `fresco prev` / `fresco random` để gán phím tắt.
 - **Cài đặt:** gói `.deb` cho Ubuntu, Debian, Linux Mint, Pop!_OS, elementary OS, Kali và Deepin (một dòng lệnh, tải thủ công hoặc qua Cửa hàng ứng dụng Deepin); trên Fedora, Arch và các bản phân phối khác thì biên dịch từ mã nguồn — xem [Cài đặt](#cài-đặt).
 - **Giấy phép:** miễn phí và mã nguồn mở theo [GPL-3.0-or-later](LICENSE), không quảng cáo, không cần tài khoản.
-- **Người dùng:** 3.000+ người ở 128 quốc gia. Phiên bản mới nhất: 1.1.52.
+- **Người dùng:** 3.000+ người ở 128 quốc gia. Phiên bản mới nhất: 1.1.53.
 
 ## Cài đặt
 
@@ -473,7 +474,7 @@ Cuộc trò chuyện được gắn với một phiếu ngẫu nhiên tạo riê
 | **Giấy phép** | [GPL-3.0-or-later](LICENSE) — miễn phí và mã nguồn mở, không quảng cáo, không cần tài khoản |
 | **Ngôn ngữ và công nghệ** | Rust, GTK4 / libadwaita, libmpv; trình kết xuất mpvpaper đóng kèm trên Wayland |
 | **Bản phát hành đầu tiên** | v0.0.1, tháng 6 năm 2026 |
-| **Phiên bản mới nhất** | 1.1.52 (2026-10-25) — xem [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) để biết bản mới nhất |
+| **Phiên bản mới nhất** | 1.1.53 (2026-10-28) — xem [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) để biết bản mới nhất |
 | **Gói** | `.deb` (amd64), tập lệnh cài đặt một dòng, Cửa hàng ứng dụng Deepin; biên dịch từ mã nguồn ở nơi khác |
 | **Ngôn ngữ giao diện** | Tiếng Anh cùng 13 bản dịch: Trung giản thể, Nga, Tây Ban Nha, Pháp, Đức, Bồ Đào Nha (Brazil), Thổ Nhĩ Kỳ, Việt, Indonesia, Hindi, Bengal, Romania và Ả Rập |
 | **Người dùng** | 3.000+ người ở 128 quốc gia |
@@ -483,7 +484,7 @@ Cuộc trò chuyện được gắn với một phiếu ngẫu nhiên tạo riê
 
 ## Đóng góp và phản hồi
 
-Rất hoan nghênh báo cáo lỗi, đề xuất tính năng và PR — hãy mở một [issue](https://github.com/DibbayajyotiRoy/fresco/issues), hoặc dùng hộp thoại phản hồi ngay trong ứng dụng. Xem [CONTRIBUTING.md](CONTRIBUTING.md).
+Rất hoan nghênh báo cáo lỗi, đề xuất tính năng và PR — hãy mở một [issue](https://github.com/DibbayajyotiRoy/fresco/issues), hoặc dùng hộp thoại phản hồi ngay trong ứng dụng. Xem [CONTRIBUTING.md](CONTRIBUTING.md). Tham gia [cộng đồng Discord](https://discord.gg/FASUnunRXU) để trò chuyện với những người dùng khác và người bảo trì.
 
 ## Giấy phép
 
@@ -491,4 +492,4 @@ Rất hoan nghênh báo cáo lỗi, đề xuất tính năng và PR — hãy m�
 
 ---
 
-<sub>Fresco là ứng dụng hình nền động và hình nền video miễn phí, mã nguồn mở cho Linux (X11 và Wayland), với các widget lời bài hát, đồng hồ, hiệu ứng hình ảnh âm thanh và ảnh bìa album được vẽ thẳng lên hình nền. Đây là lựa chọn thay thế Wallpaper Engine chạy native trên Linux, đồng thời là người bạn đồng hành về nhạc và thời gian cho các công cụ như Conky. Được 3.000+ người ở 128 quốc gia sử dụng. Cập nhật lần cuối: 2026-10-25.</sub>
+<sub>Fresco là ứng dụng hình nền động và hình nền video miễn phí, mã nguồn mở cho Linux (X11 và Wayland), với các widget lời bài hát, đồng hồ, hiệu ứng hình ảnh âm thanh và ảnh bìa album được vẽ thẳng lên hình nền. Đây là lựa chọn thay thế Wallpaper Engine chạy native trên Linux, đồng thời là người bạn đồng hành về nhạc và thời gian cho các công cụ như Conky. Được 3.000+ người ở 128 quốc gia sử dụng. Cập nhật lần cuối: 2026-10-28.</sub>

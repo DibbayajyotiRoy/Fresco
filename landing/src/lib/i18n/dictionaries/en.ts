@@ -363,6 +363,13 @@ export const en = {
     },
   },
 
+  tutorial: {
+    title: "Video tutorial",
+    label: "Romanian-language tutorial",
+    by: (a: string) => `by ${a}`,
+    play: (t: string) => `Play: ${t}`,
+  },
+
   videos: {
     kicker: "Watch it run",
     title: "Under a minute each. No narration required.",
@@ -551,12 +558,14 @@ export const en = {
     tipAfter: ".",
     bug: "Report a bug",
     feature: "Request a feature",
+    discord: "Join the Discord",
   },
 
   footer: {
     github: "GitHub",
     license: "License",
     reportIssue: "Report an issue",
+    discord: "Discord",
     tagline: "Rust + GTK4 + mpv",
     sound: "Toggle sound",
   },

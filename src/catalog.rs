@@ -77,6 +77,10 @@ pub fn record_install(item_id: &str) {
     if std::env::var("FRESCO_CATALOG_URL").is_ok() {
         return;
     }
+    // Dev builds and CI must not inflate the install count.
+    if crate::telemetry::suppressed() {
+        return;
+    }
     let _ = with_key(ureq::post(&format!("{URL}/rest/v1/rpc/catalog_count_install")))
         .set("Content-Type", "application/json")
         .timeout(std::time::Duration::from_secs(10))

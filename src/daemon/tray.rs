@@ -21,15 +21,21 @@ use std::time::Duration;
 
 use ksni::blocking::TrayMethods;
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
-use ksni::Tray;
+use ksni::{Icon, Tray};
 
+use super::notifier::open_url;
 use crate::config::Config;
 use crate::ipc::{request, Request, Response};
-use crate::t;
 use super::notifier::launch_gui;
+use crate::{t, DONATE_URL};
 
 /// How often the tray refreshes its pause label from daemon status.
 const STATUS_POLL: Duration = Duration::from_secs(2);
+
+/// App icon for hosts that cannot resolve `icon_name` (swaybar and other
+/// hosts without DBusMenu or theme lookup).
+const ICON_PNG: &[u8] =
+    include_bytes!("../../data/icons/hicolor/64x64/apps/io.github.dibbayajyotiroy.Fresco.png");
 
 /// Runtime state reflected in the tray menu.
 #[derive(Debug, Default)]
@@ -53,13 +59,42 @@ impl Tray for FrescoTray {
     }
 
     fn icon_name(&self) -> String {
-        // Prefer the Fresco app icon when the package is installed; fall back
-        // to a standard symbolic icon that exists on every GTK desktop.
-        if fresco_icon_installed() {
+        // Prefer the monochrome symbolic icon (panels recolour it, so it sits
+        // with the other tray icons), then the colour app icon, then a
+        // standard symbolic icon that exists on every GTK desktop.
+        let symbolic = format!("{}-symbolic", crate::APP_ID);
+        if fresco_icon_installed("symbolic", &symbolic) {
+            symbolic
+        } else if fresco_icon_installed("scalable", crate::APP_ID) {
             crate::APP_ID.into()
         } else {
             "preferences-desktop-wallpaper".into()
         }
+    }
+
+    fn icon_pixmap(&self) -> Vec<Icon> {
+        // Decoded per call: ksni asks rarely and the source is a 64px PNG.
+        let Ok(img) = image::load_from_memory_with_format(ICON_PNG, image::ImageFormat::Png) else {
+            return Vec::new();
+        };
+        let img = img
+            .resize_exact(32, 32, image::imageops::FilterType::Lanczos3)
+            .to_rgba8();
+        // ARGB32, network byte order.
+        let data = img
+            .pixels()
+            .flat_map(|p| [p[3], p[0], p[1], p[2]])
+            .collect();
+        vec![Icon {
+            width: 32,
+            height: 32,
+            data,
+        }]
+    }
+
+    /// Left click: the conservative action, same as the "Open main window" item.
+    fn activate(&mut self, _x: i32, _y: i32) {
+        launch_gui(&[]);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -77,9 +112,23 @@ impl Tray for FrescoTray {
                     } else {
                         Request::Pause
                     };
-                    if let Err(e) = request(&req) {
-                        log::warn!("tray: pause/resume request failed: {e:#}");
+                    // Flip on success so the label and the next click follow
+                    // at once instead of waiting for the next status poll.
+                    match request(&req) {
+                        Ok(Response::Err { message }) => {
+                            log::warn!("tray: pause/resume refused: {message}");
+                        }
+                        Ok(_) => this.state.paused = !this.state.paused,
+                        Err(e) => log::warn!("tray: pause/resume request failed: {e:#}"),
                     }
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: t!("Previous wallpaper").into(),
+                activate: Box::new(|_: &mut FrescoTray| {
+                    launch_gui(&["prev"]);
                 }),
                 ..Default::default()
             }
@@ -117,6 +166,22 @@ impl Tray for FrescoTray {
                 activate: Box::new(|_: &mut FrescoTray| {
                     launch_gui(&[]);
                 }),
+                ..Default::default()
+            }
+            .into(),
+            // No settings page is addressable from the daemon yet, so this
+            // opens the main window like "Open main window".
+            StandardItem {
+                label: t!("Settings").into(),
+                activate: Box::new(|_: &mut FrescoTray| {
+                    launch_gui(&[]);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: t!("Support Fresco (Ko-fi)").into(),
+                activate: Box::new(|_: &mut FrescoTray| open_url(DONATE_URL)),
                 ..Default::default()
             }
             .into(),
@@ -217,18 +282,14 @@ fn start_tray() -> anyhow::Result<ksni::blocking::Handle<FrescoTray>> {
     Ok(builder.assume_sni_available(true).spawn()?)
 }
 
-/// Best-effort check for a packaged Fresco icon.
-fn fresco_icon_installed() -> bool {
+/// Best-effort check for a packaged Fresco icon in hicolor's `subdir`.
+fn fresco_icon_installed(subdir: &str, name: &str) -> bool {
+    let rel = format!("icons/hicolor/{subdir}/apps/{name}.svg");
     let candidates = [
-        PathBuf::from("/usr/share/icons/hicolor/scalable/apps")
-            .join(format!("{}.svg", crate::APP_ID)),
-        PathBuf::from("/usr/local/share/icons/hicolor/scalable/apps")
-            .join(format!("{}.svg", crate::APP_ID)),
+        PathBuf::from("/usr/share").join(&rel),
+        PathBuf::from("/usr/local/share").join(&rel),
         dirs::home_dir()
-            .map(|h| {
-                h.join(".local/share/icons/hicolor/scalable/apps")
-                    .join(format!("{}.svg", crate::APP_ID))
-            })
+            .map(|h| h.join(".local/share").join(&rel))
             .unwrap_or_default(),
     ];
     candidates.iter().any(|p| p.exists())
@@ -267,20 +328,39 @@ fn apply_exit(cfg: &mut Config, exit: Exit) -> bool {
     matches!(exit, Exit::Stop) && std::mem::replace(&mut cfg.enabled, false)
 }
 
+/// What the daemon is asked once `cfg` is saved. Stopping the wallpaper while
+/// the lock screen is on only switches the desktop off: an `Apply` makes the
+/// daemon restore the desktop and keep serving the lock. Anything else ends it.
+fn exit_request(cfg: &Config, exit: Exit) -> Request {
+    if matches!(exit, Exit::Stop) && cfg.daemon_wanted() {
+        Request::Apply
+    } else {
+        Request::Stop
+    }
+}
+
 /// Restore the desktop's own background and end the daemon (see [`Exit`]).
 fn exit_daemon(exit: Exit) {
     // Disable first, as the GUI does: a daemon that dies mid-stop must not be
     // resurrected with the wallpaper still enabled.
-    if let Ok(mut cfg) = Config::load() {
-        if apply_exit(&mut cfg, exit) {
-            if let Err(e) = cfg.save() {
-                log::warn!("tray: failed to disable wallpaper in config: {e:#}");
+    let req = match Config::load() {
+        Ok(mut cfg) => {
+            if apply_exit(&mut cfg, exit) {
+                if let Err(e) = cfg.save() {
+                    log::warn!("tray: failed to disable wallpaper in config: {e:#}");
+                }
             }
+            exit_request(&cfg, exit)
         }
-    }
+        Err(e) => {
+            log::warn!("tray: could not read the config, 'enabled' left as is: {e:#}");
+            Request::Stop
+        }
+    };
     // `Stop` runs the daemon's full shutdown, which puts the desktop's own
-    // background back (DDE, GNOME, COSMIC, KDE, MATE, Xfce).
-    if let Err(e) = request(&Request::Stop) {
+    // background back (DDE, GNOME, COSMIC, KDE, MATE, Xfce); so does the
+    // `Apply` that finds the desktop wallpaper off.
+    if let Err(e) = request(&req) {
         log::warn!("tray: stop request failed: {e:#}");
     }
 }
@@ -295,7 +375,7 @@ mod tests {
             state: State::default(),
         };
         let menu = tray.menu();
-        assert_eq!(menu.len(), 7);
+        assert_eq!(menu.len(), 10);
         assert_eq!(label_at(&menu, 0), "Pause playback");
 
         tray.state.paused = true;
@@ -313,10 +393,13 @@ mod tests {
             labels,
             vec![
                 "Pause playback",
+                "Previous wallpaper",
                 "Next wallpaper",
                 "Random wallpaper",
                 "Performance mode",
                 "Open main window",
+                "Settings",
+                "Support Fresco (Ko-fi)",
                 "Stop wallpaper",
                 "Quit Fresco (until next login)",
             ]
@@ -343,6 +426,37 @@ mod tests {
         // Already off: nothing to save.
         assert!(!apply_exit(&mut cfg, Exit::Stop));
         assert!(!cfg.enabled);
+    }
+
+    /// "Stop wallpaper" must not take the lock screen down with it; "Quit"
+    /// and a stop with nothing else to serve end the daemon.
+    #[test]
+    fn stop_keeps_the_daemon_only_for_the_lock_screen() {
+        let mut cfg = Config::default();
+        assert_eq!(exit_request(&cfg, Exit::Quit), Request::Stop);
+        apply_exit(&mut cfg, Exit::Stop);
+        assert_eq!(exit_request(&cfg, Exit::Stop), Request::Stop);
+
+        cfg.lockscreen = Some(crate::config::LockScreen {
+            enabled: true,
+            ..Default::default()
+        });
+        assert_eq!(exit_request(&cfg, Exit::Stop), Request::Apply);
+        assert_eq!(exit_request(&cfg, Exit::Quit), Request::Stop);
+    }
+
+    #[test]
+    fn icon_pixmap_is_32x32_argb() {
+        let tray = FrescoTray {
+            state: State::default(),
+        };
+        let icons = tray.icon_pixmap();
+        assert_eq!(icons.len(), 1);
+        let i = &icons[0];
+        assert_eq!((i.width, i.height), (32, 32));
+        assert_eq!(i.data.len(), 32 * 32 * 4);
+        // Alpha comes first (ARGB); some pixel must be fully opaque.
+        assert!(i.data.chunks(4).any(|p| p[0] == 0xFF));
     }
 
     fn label_at(menu: &[MenuItem<FrescoTray>], idx: usize) -> String {

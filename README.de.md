@@ -12,6 +12,7 @@
 [![Lizenz GPL-3.0-or-later](https://img.shields.io/github/license/DibbayajyotiRoy/fresco?style=flat-square)](LICENSE)
 [![Status des Publish-Workflows](https://img.shields.io/github/actions/workflow/status/DibbayajyotiRoy/fresco/publish.yml?style=flat-square&label=publish)](https://github.com/DibbayajyotiRoy/fresco/actions/workflows/publish.yml)
 [![GitHub-Sterne](https://img.shields.io/github/stars/DibbayajyotiRoy/fresco?style=flat-square)](https://github.com/DibbayajyotiRoy/fresco/stargazers)
+[![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/FASUnunRXU)
 
 [Website](https://fresco.dibbayajyoti.com) · [Installation](#installation) · [Unterstützte Umgebungen](#unterstützte-umgebungen) · [Vergleich](#fresco-im-vergleich-zu-wallpaper-engine-hidamari-komorebi-und-mpvpaper) · [FAQ](#häufige-fragen-faq) · [Widgets](#desktop-widgets-songtexte-uhren-audiovisualisierung-und-album-cover) · [Änderungsprotokoll](CHANGELOG.md) · [Issues](https://github.com/DibbayajyotiRoy/fresco/issues)
 
@@ -31,7 +32,7 @@ Fresco macht aus einem Video, GIF, Bild, einer Diashow oder einer Wiedergabelist
 - **Steuerung:** die App, eine Befehlspalette (Strg+K) und `fresco next` / `fresco prev` / `fresco random` für Tastenkürzel.
 - **Installation:** ein `.deb` für Ubuntu, Debian, Linux Mint, Pop!_OS, elementary OS, Kali und Deepin (Einzeiler-Skript, manueller Download oder Deepin App Store); unter Fedora, Arch und anderen Distributionen aus dem Quellcode bauen – siehe [Installation](#installation).
 - **Lizenz:** frei und quelloffen unter [GPL-3.0-or-later](LICENSE), ohne Werbung und ohne Konto.
-- **Nutzer:** über 3.000 Menschen in 128 Ländern. Aktuelle Version: 1.1.52.
+- **Nutzer:** über 3.000 Menschen in 128 Ländern. Aktuelle Version: 1.1.53.
 
 ## Installation
 
@@ -480,7 +481,7 @@ Der Verlauf wird über ein zufälliges Ticket zugeordnet, das getrennt von der T
 | **Lizenz** | [GPL-3.0-or-later](LICENSE) – frei und quelloffen, keine Werbung, kein Konto |
 | **Sprache und Stack** | Rust, GTK4 / libadwaita, libmpv; ein mitgelieferter mpvpaper-Renderer unter Wayland |
 | **Erste Version** | v0.0.1, Juni 2026 |
-| **Aktuelle Version** | 1.1.52 (2026-10-25) – die neueste steht auf [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) |
+| **Aktuelle Version** | 1.1.53 (2026-10-28) – die neueste steht auf [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) |
 | **Pakete** | `.deb` (amd64), Einzeiler-Installationsskript, Deepin App Store; anderswo Quellcode-Build |
 | **Oberflächensprachen** | Englisch plus 13 Übersetzungen: Vereinfachtes Chinesisch, Russisch, Spanisch, Französisch, Deutsch, Portugiesisch (Brasilien), Türkisch, Vietnamesisch, Indonesisch, Hindi, Bengalisch, Rumänisch und Arabisch |
 | **Nutzer** | Über 3.000 Menschen in 128 Ländern |
@@ -490,7 +491,7 @@ Der Verlauf wird über ein zufälliges Ticket zugeordnet, das getrennt von der T
 
 ## Mitwirken und Feedback
 
-Fehlerberichte, Funktionswünsche und PRs sind willkommen – eröffnen Sie ein [Issue](https://github.com/DibbayajyotiRoy/fresco/issues) oder nutzen Sie den Feedback-Dialog in der App. Siehe [CONTRIBUTING.md](CONTRIBUTING.md).
+Fehlerberichte, Funktionswünsche und PRs sind willkommen – eröffnen Sie ein [Issue](https://github.com/DibbayajyotiRoy/fresco/issues) oder nutzen Sie den Feedback-Dialog in der App. Siehe [CONTRIBUTING.md](CONTRIBUTING.md). Chatten Sie mit anderen Nutzern und dem Betreuer in der [Discord-Community](https://discord.gg/FASUnunRXU).
 
 ## Lizenz
 
@@ -498,4 +499,4 @@ Fehlerberichte, Funktionswünsche und PRs sind willkommen – eröffnen Sie ein 
 
 ---
 
-<sub>Fresco ist eine kostenlose, quelloffene App für Live-Hintergrundbilder und Video-Hintergründe unter Linux (X11 und Wayland), mit Widgets für Songtexte, Uhr, Audiovisualisierung und Album-Cover, die ins Hintergrundbild gezeichnet werden. Es ist eine native Linux-Alternative zu Wallpaper Engine und ein Begleiter für Musik und Uhrzeit neben Werkzeugen wie Conky. Genutzt von über 3.000 Menschen in 128 Ländern. Zuletzt aktualisiert: 2026-10-25.</sub>
+<sub>Fresco ist eine kostenlose, quelloffene App für Live-Hintergrundbilder und Video-Hintergründe unter Linux (X11 und Wayland), mit Widgets für Songtexte, Uhr, Audiovisualisierung und Album-Cover, die ins Hintergrundbild gezeichnet werden. Es ist eine native Linux-Alternative zu Wallpaper Engine und ein Begleiter für Musik und Uhrzeit neben Werkzeugen wie Conky. Genutzt von über 3.000 Menschen in 128 Ländern. Zuletzt aktualisiert: 2026-10-28.</sub>

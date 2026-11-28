@@ -30,6 +30,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_WM_STATE_MAXIMIZED_HORZ,
         _NET_CLIENT_LIST_STACKING,
+        _NET_CURRENT_DESKTOP,
         _NET_RESTACK_WINDOW,
         _NET_WM_NAME,
         UTF8_STRING,
@@ -59,13 +60,18 @@ pub enum WindowKind {
     /// windows and the dock still stack above us. DDE's desktop icons end up
     /// hidden; that is the accepted trade-off of this mode.
     DdeRaised,
+    /// GNOME on X11 only (issue #116). A DESKTOP-type window without
+    /// `_NET_WM_STATE_BELOW` stays at the layer GNOME assigns to desktop
+    /// windows, which keeps desktop-icon windows above it. No explicit restack
+    /// is needed: GNOME places DESKTOP windows correctly at map time.
+    GnomeX11,
 }
 
 /// `_NET_WM_WINDOW_TYPE` value for `kind`. Order is significant: DESKTOP first
 /// (EWMH "most preferable first"), NORMAL second, mirroring dde-shell.
 fn window_type_atoms(kind: WindowKind, atoms: &Atoms) -> Vec<Atom> {
     match kind {
-        WindowKind::Desktop => vec![atoms._NET_WM_WINDOW_TYPE_DESKTOP],
+        WindowKind::Desktop | WindowKind::GnomeX11 => vec![atoms._NET_WM_WINDOW_TYPE_DESKTOP],
         WindowKind::DdeRaised => vec![
             atoms._NET_WM_WINDOW_TYPE_DESKTOP,
             atoms._NET_WM_WINDOW_TYPE_NORMAL,
@@ -197,8 +203,8 @@ impl WallpaperWindow {
 
         // Wait until the window is actually viewable before the caller embeds mpv
         // in it. On a cold boot the X server + WM are slow to process the map; if
-        // mpv brings up its display-synced video output (vo=gpu, video-sync=
-        // display-resample) on a not-yet-viewable window, it stalls on the first
+        // mpv brings up its display-synced video output (vo=gpu, display-timed
+        // presentation) on a not-yet-viewable window, it stalls on the first
         // frame and stays frozen until the next rebuild — the "wallpaper is static
         // after reboot until I reselect it" bug. Bounded poll: returns immediately
         // once mapped (the warm / reselect case) and never blocks startup for long.
@@ -405,6 +411,7 @@ pub fn restack<C: Connection>(
     match kind {
         WindowKind::Desktop => lower_wallpaper(conn, atoms, root, window),
         WindowKind::DdeRaised => raise(conn, window),
+        WindowKind::GnomeX11 => Ok(()),
     }
 }
 
@@ -477,6 +484,7 @@ pub(super) mod tests {
             _NET_WM_STATE_MAXIMIZED_VERT: 17,
             _NET_WM_STATE_MAXIMIZED_HORZ: 18,
             _NET_CLIENT_LIST_STACKING: 11,
+            _NET_CURRENT_DESKTOP: 20,
             _NET_RESTACK_WINDOW: 16,
             _NET_WM_NAME: 12,
             UTF8_STRING: 13,
@@ -530,6 +538,36 @@ pub(super) mod tests {
                 a._NET_WM_STATE_SKIP_PAGER,
             ]
         );
+    }
+
+    /// GNOME X11 (issue #116): DESKTOP type only and no BELOW state.
+    #[test]
+    fn gnome_x11_kind_declares_desktop_without_below() {
+        let a = atoms();
+        assert_eq!(
+            window_type_atoms(WindowKind::GnomeX11, &a),
+            vec![a._NET_WM_WINDOW_TYPE_DESKTOP]
+        );
+        let states = window_state_atoms(WindowKind::GnomeX11, &a);
+        assert!(!states.contains(&a._NET_WM_STATE_BELOW));
+        assert_eq!(
+            states,
+            vec![
+                a._NET_WM_STATE_STICKY,
+                a._NET_WM_STATE_SKIP_TASKBAR,
+                a._NET_WM_STATE_SKIP_PAGER,
+            ]
+        );
+    }
+
+    /// GNOME X11 (issue #116): restack is a no-op. Needs an X server.
+    #[test]
+    #[ignore]
+    fn gnome_x11_restack_noops() {
+        use x11rb::rust_connection::RustConnection;
+        let (conn, _num) = RustConnection::connect(None).unwrap();
+        let atoms = Atoms::new(&conn).unwrap().reply().unwrap();
+        assert!(restack(&conn, &atoms, 0, 0, WindowKind::GnomeX11).is_ok());
     }
 
     /// Muffin only honours `_NET_RESTACK_WINDOW` from a "pager" (source 2), and

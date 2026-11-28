@@ -12,6 +12,7 @@
 [![GPL-3.0-or-later lisansı](https://img.shields.io/github/license/DibbayajyotiRoy/fresco?style=flat-square)](LICENSE)
 [![Yayın iş akışı durumu](https://img.shields.io/github/actions/workflow/status/DibbayajyotiRoy/fresco/publish.yml?style=flat-square&label=publish)](https://github.com/DibbayajyotiRoy/fresco/actions/workflows/publish.yml)
 [![GitHub yıldızları](https://img.shields.io/github/stars/DibbayajyotiRoy/fresco?style=flat-square)](https://github.com/DibbayajyotiRoy/fresco/stargazers)
+[![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/FASUnunRXU)
 
 [Web sitesi](https://fresco.dibbayajyoti.com) · [Kurulum](#kurulum) · [Desteklenen ortamlar](#desteklenen-ortamlar) · [Karşılaştırma](#fresco-wallpaper-engine-hidamari-komorebi-ve-mpvpaper-karşılaştırması) · [SSS](#sık-sorulan-sorular-sss) · [Widget’lar](#masaüstü-widgetları-şarkı-sözleri-saatler-görselleştirici-ve-albüm-kapağı) · [Değişiklik günlüğü](CHANGELOG.md) · [Issues](https://github.com/DibbayajyotiRoy/fresco/issues)
 
@@ -31,7 +32,7 @@ Fresco; bir videoyu, GIF’i, görseli, slayt gösterisini veya çalma listesini
 - **Kontrol:** uygulamanın kendisi, Ctrl+K komut paleti ve klavye kısayolları için `fresco next` / `fresco prev` / `fresco random`.
 - **Kurulum:** Ubuntu, Debian, Linux Mint, Pop!_OS, elementary OS, Kali ve Deepin için bir `.deb` paketi (tek satırlık betik, elle indirme veya Deepin Uygulama Mağazası); Fedora, Arch ve diğerlerinde kaynaktan derleme — bkz. [Kurulum](#kurulum).
 - **Lisans:** [GPL-3.0-or-later](LICENSE) altında ücretsiz ve açık kaynaklı; reklam yok, hesap yok.
-- **Kullanıcılar:** 128 ülkede 3.000’den fazla kişi. Son sürüm: 1.1.52.
+- **Kullanıcılar:** 128 ülkede 3.000’den fazla kişi. Son sürüm: 1.1.53.
 
 ## Kurulum
 
@@ -473,7 +474,7 @@ Konuşma, telemetriden ayrı üretilen ve farklı bir dosyada saklanan rastgele 
 | **Lisans** | [GPL-3.0-or-later](LICENSE) — ücretsiz ve açık kaynaklı, reklam yok, hesap yok |
 | **Dil ve yığın** | Rust, GTK4 / libadwaita, libmpv; Wayland’de pakete dahil bir mpvpaper oluşturucusu |
 | **İlk sürüm** | v0.0.1, Haziran 2026 |
-| **Son sürüm** | 1.1.52 (2026-10-25) — en yenisi için [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) sayfasına bakın |
+| **Son sürüm** | 1.1.53 (2026-10-28) — en yenisi için [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) sayfasına bakın |
 | **Paketler** | `.deb` (amd64), tek satırlık kurulum betiği, Deepin Uygulama Mağazası; diğer yerlerde kaynaktan derleme |
 | **Arayüz dilleri** | İngilizce artı 13 çeviri: Basitleştirilmiş Çince, Rusça, İspanyolca, Fransızca, Almanca, Portekizce (Brezilya), Türkçe, Vietnamca, Endonezce, Hintçe, Bengalce, Romence ve Arapça |
 | **Kullanıcılar** | 128 ülkede 3.000’den fazla kişi |
@@ -483,7 +484,7 @@ Konuşma, telemetriden ayrı üretilen ve farklı bir dosyada saklanan rastgele 
 
 ## Katkı ve geri bildirim
 
-Hata raporları, özellik istekleri ve PR’lar memnuniyetle karşılanır — bir [issue](https://github.com/DibbayajyotiRoy/fresco/issues) açın veya uygulama içi geri bildirim penceresini kullanın. Bkz. [CONTRIBUTING.md](CONTRIBUTING.md).
+Hata raporları, özellik istekleri ve PR’lar memnuniyetle karşılanır — bir [issue](https://github.com/DibbayajyotiRoy/fresco/issues) açın veya uygulama içi geri bildirim penceresini kullanın. Bkz. [CONTRIBUTING.md](CONTRIBUTING.md). Diğer kullanıcılar ve proje sorumlusuyla sohbet etmek için [Discord topluluğuna](https://discord.gg/FASUnunRXU) katılın.
 
 ## Lisans
 
@@ -491,4 +492,4 @@ Hata raporları, özellik istekleri ve PR’lar memnuniyetle karşılanır — b
 
 ---
 
-<sub>Fresco, Linux (X11 ve Wayland) için ücretsiz, açık kaynaklı bir canlı duvar kağıdı ve video duvar kağıdı uygulamasıdır; duvar kağıdının içine çizilen şarkı sözü, saat, ses görselleştirici ve albüm kapağı widget’ları vardır. Linux için yerel bir Wallpaper Engine alternatifidir ve Conky gibi araçlara bir müzik ve saat yoldaşıdır. 128 ülkede 3.000’den fazla kişi tarafından kullanılıyor. Son güncelleme: 2026-10-25.</sub>
+<sub>Fresco, Linux (X11 ve Wayland) için ücretsiz, açık kaynaklı bir canlı duvar kağıdı ve video duvar kağıdı uygulamasıdır; duvar kağıdının içine çizilen şarkı sözü, saat, ses görselleştirici ve albüm kapağı widget’ları vardır. Linux için yerel bir Wallpaper Engine alternatifidir ve Conky gibi araçlara bir müzik ve saat yoldaşıdır. 128 ülkede 3.000’den fazla kişi tarafından kullanılıyor. Son güncelleme: 2026-10-28.</sub>

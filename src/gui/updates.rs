@@ -278,8 +278,12 @@ const UPDATE_CHECK_INTERVAL_S: u64 = 24 * 60 * 60;
 /// Both follow the host this copy was installed from — see [`crate::update::Origin`].
 /// Handing a mainland-China user a github.com link they cannot reach is the
 /// same bug as never offering them an update at all.
-fn install_oneliner() -> &'static str {
-    crate::update::Origin::current().install_command()
+///
+/// `None` when the install origin was never recorded (cargo / tarball / bare
+/// binary): `install.sh` is an apt-only .deb installer, so offering it there
+/// would be wrong. Those installs get the releases page only.
+fn install_oneliner() -> Option<&'static str> {
+    crate::update::Origin::recorded().map(|o| o.install_command())
 }
 
 fn releases_url() -> &'static str {
@@ -290,6 +294,9 @@ thread_local! {
     /// True while a release fetch is in flight, so the automatic startup check
     /// and the manual menu action can't race duplicate GitHub calls.
     static CHECK_IN_FLIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set when `fresco --update` arrived while a check was already in flight;
+    /// the in-flight check's result then opens the installer.
+    static INSTALL_REQUESTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Check GitHub Releases for a newer version and, if found, populate the
@@ -297,14 +304,30 @@ thread_local! {
 /// thread + `async_channel` + `glib::spawn_future_local` pattern so the network
 /// call never blocks the GTK main thread.
 ///
-/// `force` bypasses the 24h throttle (used by the manual "Check for updates"
-/// menu item) and surfaces an explicit toast either way (latest / offline).
-/// The automatic startup check (`force = false`) stays silent on both the
-/// throttle skip and any failure.
+/// `force` bypasses the 24h throttle and any "Later" dismissal (used by the
+/// manual "Check for updates" menu item) and surfaces an explicit toast either
+/// way (latest / offline / rate-limited). The automatic startup check
+/// (`force = false`) stays silent on both the throttle skip and any failure.
 pub(crate) fn check_for_updates(
     window: &adw::ApplicationWindow,
     state: Rc<RefCell<AppState>>,
     force: bool,
+) {
+    run_check(window, state, force, false);
+}
+
+/// The `fresco --update` entry point, which the daemon's "Update now"
+/// notification launches: a forced check that opens the install dialog straight
+/// away when a newer version exists, instead of only raising the banner.
+pub(crate) fn check_and_install(window: &adw::ApplicationWindow, state: Rc<RefCell<AppState>>) {
+    run_check(window, state, true, true);
+}
+
+fn run_check(
+    window: &adw::ApplicationWindow,
+    state: Rc<RefCell<AppState>>,
+    force: bool,
+    install: bool,
 ) {
     if !force {
         let last = state.borrow().config.last_update_check;
@@ -313,6 +336,11 @@ pub(crate) fn check_for_updates(
         }
     }
     if CHECK_IN_FLIGHT.get() {
+        // A check is already running (e.g. the startup check) and will report
+        // back. Remember the install request so that result opens the installer.
+        if install {
+            INSTALL_REQUESTED.set(true);
+        }
         return;
     }
     CHECK_IN_FLIGHT.set(true);
@@ -327,25 +355,34 @@ pub(crate) fn check_for_updates(
     glib::spawn_future_local(async move {
         let result = rx.recv().await;
         CHECK_IN_FLIGHT.set(false);
+        // An install request that arrived mid-check is honoured by this result,
+        // with the same forced behaviour (including the failure toast). Taken
+        // before the early return so a dead channel can't leave it stuck true.
+        let pending = INSTALL_REQUESTED.get();
+        INSTALL_REQUESTED.set(false);
         let Ok(result) = result else {
             return;
         };
-
-        {
-            let mut s = state.borrow_mut();
-            s.config.last_update_check = crate::unix_now();
-            s.config.save().ok();
-        }
+        let (force, install) = crate::update::merge_pending_install(force, install, pending);
 
         let latest = match result {
-            Ok(latest) => latest,
+            Ok(latest) => {
+                // Only a successful check counts toward the 24h throttle: an
+                // offline start must not hide updates for a whole day.
+                let mut s = state.borrow_mut();
+                s.config.last_update_check = crate::unix_now();
+                s.config.save().ok();
+                latest
+            }
             Err(e) => {
                 log::warn!("update check failed: {e:#}");
                 if force {
-                    show_toast(
-                        &state,
-                        t!("Couldn't check for updates — check your connection."),
-                    );
+                    let msg = if e.downcast_ref::<crate::update::RateLimited>().is_some() {
+                        t!("GitHub is rate-limiting update checks. Try again in an hour.")
+                    } else {
+                        t!("Couldn't check for updates — check your connection.")
+                    };
+                    show_toast(&state, msg);
                 }
                 return;
             }
@@ -362,11 +399,16 @@ pub(crate) fn check_for_updates(
             return;
         }
 
-        if state.borrow().config.update_skipped_version == latest.version {
+        let skipped = state.borrow().config.update_skipped_version.clone();
+        if !crate::update::should_offer(&latest.version, &skipped, force) {
             return; // user already dismissed this version with "Later"
         }
 
-        show_update_banner(&window, state, latest);
+        if install {
+            show_install_dialog(&window, latest.version);
+        } else {
+            show_update_banner(&window, state, latest);
+        }
     });
 }
 
@@ -803,30 +845,47 @@ fn show_unsupported_dialog(window: &adw::ApplicationWindow) {
     inner.set_margin_top(8);
     inner.set_margin_bottom(22);
 
-    let body = gtk4::Label::new(Some(t!(
-        "This install can't be updated automatically. Run this command in a terminal, or grab the latest release directly:"
-    )));
+    // On Arch and Fedora/RHEL the distro's own package manager owns the install,
+    // so offer its command. install.sh is apt-only and must not be offered there.
+    let hint = crate::update::update_hint_for_this_system();
+    let oneliner = hint.or_else(install_oneliner);
+    let body = gtk4::Label::new(Some(match (hint, oneliner) {
+        (Some(h), _) if h == crate::update::ARCH_HINT => t!(
+            "Run this in a terminal to update with your AUR helper. Or download the .pkg.tar.zst from the releases page and run: sudo pacman -U ./fresco-bin-*.pkg.tar.zst"
+        ),
+        (Some(_), _) => t!(
+            "Download the .rpm from the releases page, then run this in a terminal from the folder that contains it:"
+        ),
+        (None, Some(_)) => t!(
+            "This install can't be updated automatically. Run this command in a terminal, or grab the latest release directly:"
+        ),
+        (None, None) => t!(
+            "This install can't be updated automatically. Download the latest release from the releases page and install it:"
+        ),
+    }));
     body.set_wrap(true);
     body.set_xalign(0.0);
     inner.append(&body);
 
-    let copy_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-    let entry = gtk4::Entry::new();
-    entry.set_text(install_oneliner());
-    entry.set_editable(false);
-    entry.set_hexpand(true);
-    let copy_btn = gtk4::Button::with_label(t!("Copy"));
-    {
-        let entry = entry.clone();
-        copy_btn.connect_clicked(move |_| {
-            if let Some(display) = gtk4::gdk::Display::default() {
-                display.clipboard().set_text(&entry.text());
-            }
-        });
+    if let Some(cmd) = oneliner {
+        let copy_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let entry = gtk4::Entry::new();
+        entry.set_text(cmd);
+        entry.set_editable(false);
+        entry.set_hexpand(true);
+        let copy_btn = gtk4::Button::with_label(t!("Copy"));
+        {
+            let entry = entry.clone();
+            copy_btn.connect_clicked(move |_| {
+                if let Some(display) = gtk4::gdk::Display::default() {
+                    display.clipboard().set_text(&entry.text());
+                }
+            });
+        }
+        copy_row.append(&entry);
+        copy_row.append(&copy_btn);
+        inner.append(&copy_row);
     }
-    copy_row.append(&entry);
-    copy_row.append(&copy_btn);
-    inner.append(&copy_row);
 
     let releases_link = gtk4::LinkButton::with_label(releases_url(), t!("Open releases page"));
     releases_link.set_halign(gtk4::Align::Start);

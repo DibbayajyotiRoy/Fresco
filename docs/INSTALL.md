@@ -33,17 +33,57 @@ the next step. Re-running it upgrades an existing install.
 
 Then launch **Fresco** from your application menu (or run `fresco`).
 
-## Other distributions (Fedora, Arch, CachyOS, EndeavourOS)
+## Deepin V20 / UOS 20
 
-Build Fresco from source with `cargo build --release --all-features`. A source
-build does **not** include the `mpvpaper` renderer the `.deb` bundles, and
+V20 is Debian 10 (buster): glibc 2.28, GTK 3 at most and no libadwaita, so the
+regular `.deb` will not start there. Install **`fresco-legacy_<version>-1_amd64.deb`**
+from the release page instead. It is the same app with its own GTK 4.6, libadwaita
+1.1, pango and glib under `/opt/fresco-legacy`, and it pulls the rest from buster's
+repositories:
+
+```bash
+sudo apt install ./fresco-legacy_*.deb
+```
+
+Notes:
+
+- X11 only. The Wayland renderer is not in this package; V20 runs X11.
+- It installs over `fresco` and the in-app updater keeps it on the legacy asset.
+- The GTK renderer is Cairo (CPU) by default because V20's Mesa is old. To try GL:
+  `GSK_RENDERER=gl fresco`. Backend override: `GDK_BACKEND=x11` is the default.
+- Verified in CI in a clean `debian:buster` container (install, `ldd`, glibc ceiling,
+  `--version`, a short GUI run under Xvfb). It has not been tried on a real V20 desktop.
+
+## Fedora, Arch, CachyOS and EndeavourOS
+
+Each release attaches packages next to the `.deb`:
+
+```bash
+# Fedora (x86_64)
+sudo dnf install ./fresco-*.x86_64.rpm
+
+# Arch, CachyOS, EndeavourOS (x86_64): release package
+sudo pacman -U ./fresco-bin-*-1-x86_64.pkg.tar.zst
+# or from the AUR
+yay -S fresco-bin
+```
+
+Both packages bundle the `mpvpaper` renderer (built against that distro's
+libmpv), so no separate renderer install is needed.
+
+**Updates.** A package installed from a release file is updated in-app with the
+matching package manager (dnf for `.rpm`, pacman for `.pkg.tar.zst`). A package
+installed from the AUR is updated with your AUR helper.
+
+**Other distributions.** Build from source with `cargo build --release --all-features`.
+A source build does **not** include the `mpvpaper` renderer the packages bundle, and
 Wayland live wallpapers need it. Install it separately:
 
 ```bash
-# Arch / CachyOS / EndeavourOS (AUR)
+# Arch / CachyOS / EndeavourOS (AUR), if you build from source
 yay -S mpvpaper
 
-# Fedora and anything else: build it against your system libmpv
+# Anything else: build it against your system libmpv
 scripts/build-mpvpaper.sh
 install -Dm755 target/release/mpvpaper ~/.local/bin/mpvpaper   # must be on PATH
 ```

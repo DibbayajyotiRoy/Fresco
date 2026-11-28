@@ -9,7 +9,7 @@ use std::time::Duration;
 use gtk4::prelude::*;
 use gtk4::{glib, glib::ControlFlow};
 
-use crate::config::Config;
+use crate::config::{Config, Wallpaper};
 use crate::ipc::{self, MonitorInfo, PauseReason, Request, StatusReply};
 use crate::{t, tf};
 
@@ -400,20 +400,29 @@ fn poll_once(widgets: Rc<PillWidgets>) {
                 Ok(crate::ipc::Response::Status(s)) if s.running => Off::Idle,
                 _ => Config::load().map_or(Off::Idle, |c| off_state(&c)),
             };
-            (result, off)
+            let lock_only = matches!(&result, Ok(crate::ipc::Response::Status(s)) if s.running)
+                && Config::load().is_ok_and(|c| lock_only(&c));
+            (result, off, lock_only)
         },
-        move |(result, off)| match result {
+        move |(result, off, lock_only)| match result {
             Ok(crate::ipc::Response::Status(status)) => {
                 note_daemon_running(status.running);
                 LAST_MONITORS.with(|m| *m.borrow_mut() = status.monitors_info.clone());
-                note_playing_path(status.wallpaper_path.clone());
+                // Nothing plays on the desktop then, whatever the config names.
+                note_playing_path(status.wallpaper_path.clone().filter(|_| !lock_only));
                 LAST_LOCK_SUPPORT
                     .with(|c| c.set(status.lockscreen.as_ref().and_then(lock_support_of)));
-                apply_status(&widgets, &status, off);
+                apply_status(&widgets, &status, off, lock_only);
                 notify_reachable(status.running);
             }
             Ok(_) => {}
             Err(e) => {
+                // Connected but no answer in time: busy, not gone. Keep the
+                // last picture rather than flip the pill and redraw the library.
+                if timed_out(&e) {
+                    log::debug!("status poll: daemon slow to answer: {e:#}");
+                    return;
+                }
                 // Daemon not running — expected and common, not an error.
                 log::debug!("status poll: daemon unreachable: {e:#}");
                 note_daemon_running(false);
@@ -425,6 +434,19 @@ fn poll_once(widgets: Rc<PillWidgets>) {
             }
         },
     );
+}
+
+/// Whether a request failed by reaching the daemon but timing out waiting on it
+/// (`ipc::request_at` sets a read/write timeout), as opposed to finding no daemon.
+fn timed_out(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|io| {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            )
+        })
 }
 
 /// Fire a Pause/Resume request on a background thread; the result isn't
@@ -441,15 +463,28 @@ fn send_fire_and_forget(req: Request) {
 /// What the saved config says about a daemon that is not running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Off {
-    /// Stopped on purpose (`enabled = false`), or never set up.
+    /// Stopped on purpose (`enabled = false`, no lock screen), or never set up.
     Idle,
-    /// `enabled = true` yet no daemon: the tray's "Quit", or a crash. Start
-    /// brings it back now; `resumes_at_login` says the autostart entry will too.
+    /// A wallpaper (`enabled = true`) or the lock screen wants a daemon that is
+    /// not there: the tray's "Quit", or a crash. Start brings it back now;
+    /// `resumes_at_login` says the autostart entry will too.
     Wanted { resumes_at_login: bool },
 }
 
+/// A running daemon is serving the lock screen alone: the desktop wallpaper is
+/// off but the lock screen still wants it. Without the lock screen it is just
+/// finishing a Stop, and the pill must not call that "lock screen only".
+fn lock_only(cfg: &Config) -> bool {
+    !cfg.enabled && cfg.daemon_wanted()
+}
+
 fn off_state(cfg: &Config) -> Off {
-    if cfg.enabled {
+    // `enabled` is on by default: with nothing to play (a fresh install) there
+    // is nothing to resume or start.
+    let configured =
+        cfg.wallpaper.is_configured() || cfg.monitors.values().any(Wallpaper::is_configured);
+    // The lock screen wants the daemon whether or not a wallpaper is picked.
+    if (cfg.enabled && configured) || cfg.lockscreen.as_ref().is_some_and(|l| l.enabled) {
         Off::Wanted {
             resumes_at_login: cfg.autostart,
         }
@@ -508,7 +543,7 @@ fn apply_off(w: &PillWidgets, off: Off) {
     w.pill.set_tooltip_text(None);
 }
 
-fn apply_status(w: &PillWidgets, status: &StatusReply, off: Off) {
+fn apply_status(w: &PillWidgets, status: &StatusReply, off: Off, lock_only: bool) {
     if !status.running {
         apply_off(w, off);
         return;
@@ -549,6 +584,12 @@ fn apply_status(w: &PillWidgets, status: &StatusReply, off: Off) {
         .zip(status.wallpaper_path.as_deref())
         .and_then(|(f, p)| f(p));
     let (title, file) = pill_title(library_name, status.wallpaper.as_deref());
+    let (title, file) = if lock_only {
+        w.overline.set_label(t!("LOCK SCREEN ONLY"));
+        (t!("Lock screen").to_string(), None)
+    } else {
+        (title, file)
+    };
     w.label.set_label(&title);
 
     match status.hwdec.as_deref() {
@@ -561,7 +602,8 @@ fn apply_status(w: &PillWidgets, status: &StatusReply, off: Off) {
 
     // Pause/Resume only mean something when something is playing; on a
     // still-frame session the daemon ignores both, so don't offer the button.
-    w.toggle.set_visible(!w.still_frame);
+    // Lock-screen-only has nothing playing on the desktop either.
+    w.toggle.set_visible(!w.still_frame && !lock_only);
     if status.paused {
         w.toggle.set_icon_name("media-playback-start-symbolic");
         w.toggle.set_tooltip_text(Some(t!("Resume")));
@@ -685,6 +727,10 @@ mod tests {
         let cfg = |enabled, autostart| Config {
             enabled,
             autostart,
+            wallpaper: Wallpaper {
+                path: Some("/w/a.mp4".into()),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let wanted = off_state(&cfg(true, true));
@@ -709,6 +755,67 @@ mod tests {
         // Stopped on purpose: nothing resumes, nothing to start.
         assert_eq!(off_state(&cfg(false, true)), Off::Idle);
         assert_eq!(off_overline(Off::Idle), None);
+
+        // A per-monitor wallpaper alone counts as configured.
+        let mut per_monitor = Config::default();
+        per_monitor
+            .monitors
+            .insert("DP-1".into(), cfg(true, true).wallpaper);
+        assert!(matches!(off_state(&per_monitor), Off::Wanted { .. }));
+    }
+
+    /// A fresh install defaults to enabled + autostart but has nothing to play:
+    /// no "RESUMES AT NEXT LOGIN", no Start.
+    #[test]
+    fn pill_is_idle_when_no_wallpaper_is_configured() {
+        let fresh = Config::default();
+        assert!(fresh.enabled && fresh.autostart);
+        assert_eq!(off_state(&fresh), Off::Idle);
+    }
+
+    /// With the desktop wallpaper off the lock screen alone wants the daemon:
+    /// a dead one offers Start, a stopped-on-purpose one with no lock screen
+    /// stays idle.
+    #[test]
+    fn pill_offers_start_for_a_lock_screen_only_daemon() {
+        let mut cfg = Config {
+            enabled: false,
+            ..Default::default()
+        };
+        assert_eq!(off_state(&cfg), Off::Idle);
+        cfg.lockscreen = Some(crate::config::LockScreen {
+            enabled: true,
+            ..Default::default()
+        });
+        assert!(matches!(off_state(&cfg), Off::Wanted { .. }));
+        assert!(lock_only(&cfg), "serving the lock screen alone");
+        cfg.lockscreen = None;
+        assert!(
+            !lock_only(&cfg),
+            "a normal Stop's dying daemon is not lock-only"
+        );
+        cfg.enabled = true;
+        assert!(!lock_only(&cfg), "desktop wallpaper on");
+        cfg.lockscreen = Some(crate::config::LockScreen {
+            enabled: true,
+            ..Default::default()
+        });
+        assert!(
+            matches!(off_state(&cfg), Off::Wanted { .. }),
+            "lock screen on with no wallpaper still offers Start"
+        );
+    }
+
+    /// A status poll that connects but gets no reply in time is a busy daemon,
+    /// not an absent one; a refused or missing socket is absent.
+    #[test]
+    fn timed_out_tells_a_slow_daemon_from_an_absent_one() {
+        use std::io::{Error, ErrorKind};
+        let io = |kind| anyhow::Error::new(Error::new(kind, "x")).context("ctx");
+        assert!(timed_out(&io(ErrorKind::WouldBlock)));
+        assert!(timed_out(&io(ErrorKind::TimedOut)));
+        assert!(!timed_out(&io(ErrorKind::NotFound)));
+        assert!(!timed_out(&io(ErrorKind::ConnectionRefused)));
     }
 
     /// The library only redraws when its picture of the daemon changes: the

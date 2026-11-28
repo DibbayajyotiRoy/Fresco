@@ -12,6 +12,7 @@
 [![GPL-3.0-or-later लाइसेंस](https://img.shields.io/github/license/DibbayajyotiRoy/fresco?style=flat-square)](LICENSE)
 [![Publish वर्कफ़्लो की स्थिति](https://img.shields.io/github/actions/workflow/status/DibbayajyotiRoy/fresco/publish.yml?style=flat-square&label=publish)](https://github.com/DibbayajyotiRoy/fresco/actions/workflows/publish.yml)
 [![GitHub स्टार](https://img.shields.io/github/stars/DibbayajyotiRoy/fresco?style=flat-square)](https://github.com/DibbayajyotiRoy/fresco/stargazers)
+[![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/FASUnunRXU)
 
 [वेबसाइट](https://fresco.dibbayajyoti.com) · [इंस्टॉलेशन](#इंस्टॉलेशन) · [समर्थित डेस्कटॉप परिवेश](#समर्थित-डेस्कटॉप-परिवेश) · [तुलना](#fresco-बनाम-wallpaper-engine-hidamari-komorebi-और-mpvpaper) · [अक्सर पूछे जाने वाले प्रश्न](#अक्सर-पूछे-जाने-वाले-प्रश्न-faq) · [विजेट](#डेस्कटॉप-विजेट-गीत-के-बोल-घड़ी-विज़ुअलाइज़र-और-एल्बम-कवर) · [चेंजलॉग](CHANGELOG.md) · [इशू](https://github.com/DibbayajyotiRoy/fresco/issues)
 
@@ -31,7 +32,7 @@ Fresco एक GTK4 / libadwaita ऐप के ज़रिए किसी व�
 - **नियंत्रण:** ऐप, Ctrl+K कमांड पैलेट, और कीबोर्ड शॉर्टकट के लिए `fresco next` / `fresco prev` / `fresco random`।
 - **इंस्टॉल:** Ubuntu, Debian, Linux Mint, Pop!_OS, elementary OS, Kali और Deepin के लिए `.deb` (एक लाइन की स्क्रिप्ट, मैन्युअल डाउनलोड या Deepin App Store); Fedora, Arch और अन्य डिस्ट्रिब्यूशन पर सोर्स से बिल्ड करें — देखें [इंस्टॉलेशन](#इंस्टॉलेशन)।
 - **लाइसेंस:** [GPL-3.0-or-later](LICENSE) के तहत मुफ़्त और ओपन-सोर्स; कोई विज्ञापन नहीं, कोई खाता नहीं।
-- **उपयोगकर्ता:** 128 देशों में 3,000+ लोग। नवीनतम वर्ज़न: 1.1.52।
+- **उपयोगकर्ता:** 128 देशों में 3,000+ लोग। नवीनतम वर्ज़न: 1.1.53।
 
 ## इंस्टॉलेशन
 
@@ -413,7 +414,7 @@ echo 'FRESCO_MPVPAPER=/home/YOU/.local/bin/mpvpaper' > ~/.config/environment.d/f
 | **लाइसेंस** | [GPL-3.0-or-later](LICENSE) — मुफ़्त और ओपन-सोर्स, कोई विज्ञापन नहीं, कोई खाता नहीं |
 | **भाषा और स्टैक** | Rust, GTK4 / libadwaita, libmpv; Wayland पर बंडल किया हुआ mpvpaper रेंडरर |
 | **पहली रिलीज़** | v0.0.1, जून 2026 |
-| **नवीनतम वर्ज़न** | 1.1.52 (2026-10-25) — सबसे नए के लिए [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) देखें |
+| **नवीनतम वर्ज़न** | 1.1.53 (2026-10-28) — सबसे नए के लिए [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) देखें |
 | **पैकेज** | `.deb` (amd64), एक लाइन की इंस्टॉल स्क्रिप्ट, Deepin App Store; बाक़ी जगह सोर्स से बिल्ड |
 | **इंटरफ़ेस की भाषाएँ** | अंग्रेज़ी और 13 अनुवाद: सरलीकृत चीनी, रूसी, स्पेनिश, फ़्रेंच, जर्मन, पुर्तगाली (ब्राज़ील), तुर्की, वियतनामी, इंडोनेशियाई, हिन्दी, बांग्ला, रोमानियाई और अरबी |
 | **उपयोगकर्ता** | 128 देशों में 3,000+ लोग |
@@ -423,7 +424,7 @@ echo 'FRESCO_MPVPAPER=/home/YOU/.local/bin/mpvpaper' > ~/.config/environment.d/f
 
 ## योगदान और प्रतिक्रिया
 
-बग रिपोर्ट, फ़ीचर अनुरोध और PR का स्वागत है — एक [इशू](https://github.com/DibbayajyotiRoy/fresco/issues) खोलें, या ऐप के भीतर का फ़ीडबैक डायलॉग इस्तेमाल करें। देखें [CONTRIBUTING.md](CONTRIBUTING.md)।
+बग रिपोर्ट, फ़ीचर अनुरोध और PR का स्वागत है — एक [इशू](https://github.com/DibbayajyotiRoy/fresco/issues) खोलें, या ऐप के भीतर का फ़ीडबैक डायलॉग इस्तेमाल करें। देखें [CONTRIBUTING.md](CONTRIBUTING.md)। अन्य उपयोगकर्ताओं और रखरखावकर्ता से चैट करने के लिए [Discord समुदाय](https://discord.gg/FASUnunRXU) से जुड़ें।
 
 ## लाइसेंस
 
@@ -431,4 +432,4 @@ echo 'FRESCO_MPVPAPER=/home/YOU/.local/bin/mpvpaper' > ~/.config/environment.d/f
 
 ---
 
-<sub>Fresco, Linux (X11 और Wayland) के लिए एक मुफ़्त और ओपन-सोर्स लाइव वॉलपेपर और वीडियो वॉलपेपर ऐप है, जिसमें वॉलपेपर के भीतर बनने वाले गीत के बोल, घड़ी, ऑडियो विज़ुअलाइज़र और एल्बम कवर विजेट हैं। यह Linux पर Wallpaper Engine का एक नेटिव विकल्प है और Conky जैसे टूल के साथ संगीत-और-घड़ी के साथी की तरह काम करता है। 128 देशों में 3,000+ लोग इसका इस्तेमाल करते हैं। आख़िरी अपडेट: 2026-10-25।</sub>
+<sub>Fresco, Linux (X11 और Wayland) के लिए एक मुफ़्त और ओपन-सोर्स लाइव वॉलपेपर और वीडियो वॉलपेपर ऐप है, जिसमें वॉलपेपर के भीतर बनने वाले गीत के बोल, घड़ी, ऑडियो विज़ुअलाइज़र और एल्बम कवर विजेट हैं। यह Linux पर Wallpaper Engine का एक नेटिव विकल्प है और Conky जैसे टूल के साथ संगीत-और-घड़ी के साथी की तरह काम करता है। 128 देशों में 3,000+ लोग इसका इस्तेमाल करते हैं। आख़िरी अपडेट: 2026-10-28।</sub>

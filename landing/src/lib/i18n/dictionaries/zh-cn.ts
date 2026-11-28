@@ -344,6 +344,13 @@ export const zhCn: Dictionary = {
     },
   },
 
+  tutorial: {
+    title: "视频教程",
+    label: "罗马尼亚语教程",
+    by: (a: string) => `作者：${a}`,
+    play: (t: string) => `播放：${t}`,
+  },
+
   videos: {
     kicker: "实际效果",
     title: "每段不到一分钟，无需解说。",
@@ -530,12 +537,14 @@ export const zhCn: Dictionary = {
     tipAfter: " 的输出。",
     bug: "报告 Bug",
     feature: "提出功能建议",
+    discord: "加入 Discord",
   },
 
   footer: {
     github: "GitHub",
     license: "许可协议",
     reportIssue: "报告问题",
+    discord: "Discord",
     tagline: "Rust + GTK4 + mpv",
     sound: "开关音效",
   },

@@ -352,6 +352,13 @@ export const ja: Dictionary = {
     },
   },
 
+  tutorial: {
+    title: "動画チュートリアル",
+    label: "ルーマニア語のチュートリアル",
+    by: (a: string) => `制作: ${a}`,
+    play: (t: string) => `再生: ${t}`,
+  },
+
   videos: {
     kicker: "動いているところ",
     title: "どれも 1 分未満。ナレーションは不要です。",
@@ -538,12 +545,14 @@ export const ja: Dictionary = {
     tipAfter: " の出力を添えてください。",
     bug: "バグを報告",
     feature: "機能をリクエスト",
+    discord: "Discord に参加",
   },
 
   footer: {
     github: "GitHub",
     license: "ライセンス",
     reportIssue: "問題を報告",
+    discord: "Discord",
     tagline: "Rust + GTK4 + mpv",
     sound: "サウンドを切り替え",
   },

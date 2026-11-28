@@ -42,6 +42,9 @@ sha256sums=('SKIP')  # pin per release: curl -L <source-url> | sha256sum
 build() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
+  # Packaging tag baked into the binary for telemetry's `channel` field.
+  # (AUR fresco-bin repackages the .deb, so it reports `deb`, not this.)
+  export FRESCO_CHANNEL=aur-source
   cargo build --release --all-features --locked
 }
 
@@ -61,6 +64,9 @@ package() {
     "$pkgdir/usr/share/applications/io.github.dibbayajyotiroy.Fresco.desktop"
   install -Dm644 "data/icons/io.github.dibbayajyotiroy.Fresco.svg" \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.dibbayajyotiroy.Fresco.svg"
+  # Monochrome tray icon: panels recolour it to match their other tray icons.
+  install -Dm644 "data/icons/hicolor/symbolic/apps/io.github.dibbayajyotiroy.Fresco-symbolic.svg" \
+    "$pkgdir/usr/share/icons/hicolor/symbolic/apps/io.github.dibbayajyotiroy.Fresco-symbolic.svg"
   # Fixed-size PNGs: some icon themes (e.g. Deepin 25's "bloom") never look in
   # scalable/, so ship raster fallbacks that hicolor inheritance always finds.
   for _size in 48 64 128 256 512; do

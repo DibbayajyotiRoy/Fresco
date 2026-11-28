@@ -355,6 +355,13 @@ export const ar: Dictionary = {
     },
   },
 
+  tutorial: {
+    title: "درس بالفيديو",
+    label: "درس باللغة الرومانية",
+    by: (a: string) => `بقلم ${a}`,
+    play: (t: string) => `تشغيل: ${t}`,
+  },
+
   videos: {
     kicker: "شاهدها وهي تعمل",
     title: "أقل من دقيقة لكل مقطع. دون حاجة إلى تعليق صوتي.",
@@ -542,12 +549,14 @@ export const ar: Dictionary = {
     tipAfter: ".",
     bug: "الإبلاغ عن خطأ",
     feature: "طلب ميزة",
+    discord: "انضم إلى Discord",
   },
 
   footer: {
     github: "GitHub",
     license: "الترخيص",
     reportIssue: "الإبلاغ عن مشكلة",
+    discord: "Discord",
     tagline: "Rust + GTK4 + mpv",
     sound: "تبديل الصوت",
   },

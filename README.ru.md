@@ -12,6 +12,7 @@
 [![Лицензия GPL-3.0-or-later](https://img.shields.io/github/license/DibbayajyotiRoy/fresco?style=flat-square)](LICENSE)
 [![Статус рабочего процесса публикации](https://img.shields.io/github/actions/workflow/status/DibbayajyotiRoy/fresco/publish.yml?style=flat-square&label=publish)](https://github.com/DibbayajyotiRoy/fresco/actions/workflows/publish.yml)
 [![Звёзды на GitHub](https://img.shields.io/github/stars/DibbayajyotiRoy/fresco?style=flat-square)](https://github.com/DibbayajyotiRoy/fresco/stargazers)
+[![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/FASUnunRXU)
 
 [Сайт](https://fresco.dibbayajyoti.com) · [Установка](#установка) · [Поддерживаемые окружения](#поддерживаемые-окружения) · [Сравнение](#сравнение-fresco-с-wallpaper-engine-hidamari-komorebi-и-mpvpaper) · [Вопросы и ответы](#вопросы-и-ответы-faq) · [Виджеты](#виджеты-рабочего-стола-тексты-песен-часы-визуализатор-и-обложка-альбома) · [История изменений](CHANGELOG.md) · [Проблемы](https://github.com/DibbayajyotiRoy/fresco/issues)
 
@@ -31,7 +32,7 @@ Fresco превращает видео, GIF, изображение, слайд-
 - **Управление:** приложение, палитра команд на Ctrl+K и команды `fresco next` / `fresco prev` / `fresco random` для горячих клавиш.
 - **Установка:** пакет `.deb` для Ubuntu, Debian, Linux Mint, Pop!_OS, elementary OS, Kali и Deepin (однострочный скрипт, ручная загрузка или Магазин приложений Deepin); в Fedora, Arch и других дистрибутивах — сборка из исходников, см. [Установка](#установка).
 - **Лицензия:** бесплатно и с открытым исходным кодом по [GPL-3.0-or-later](LICENSE), без рекламы и без аккаунта.
-- **Пользователи:** 3 000+ человек в 128 странах. Последняя версия: 1.1.52.
+- **Пользователи:** 3 000+ человек в 128 странах. Последняя версия: 1.1.53.
 
 ## Установка
 
@@ -472,7 +473,7 @@ echo 'FRESCO_MPVPAPER=/home/YOU/.local/bin/mpvpaper' > ~/.config/environment.d/f
 | **Лицензия** | [GPL-3.0-or-later](LICENSE) — бесплатно и с открытым исходным кодом, без рекламы и без аккаунта |
 | **Язык и стек** | Rust, GTK4 / libadwaita, libmpv; в Wayland — рендерер mpvpaper из комплекта |
 | **Первый релиз** | v0.0.1, июнь 2026 |
-| **Последняя версия** | 1.1.52 (2026-10-25) — самую свежую смотрите на странице [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) |
+| **Последняя версия** | 1.1.53 (2026-10-28) — самую свежую смотрите на странице [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) |
 | **Пакеты** | `.deb` (amd64), однострочный скрипт установки, Магазин приложений Deepin; в остальных дистрибутивах — сборка из исходников |
 | **Языки интерфейса** | Английский и 13 переводов: упрощённый китайский, русский, испанский, французский, немецкий, португальский (Бразилия), турецкий, вьетнамский, индонезийский, хинди, бенгальский, румынский и арабский |
 | **Пользователи** | 3 000+ человек в 128 странах |
@@ -482,7 +483,7 @@ echo 'FRESCO_MPVPAPER=/home/YOU/.local/bin/mpvpaper' > ~/.config/environment.d/f
 
 ## Участие в проекте и обратная связь
 
-Отчёты об ошибках, предложения функций и PR приветствуются — откройте [issue](https://github.com/DibbayajyotiRoy/fresco/issues) или воспользуйтесь диалогом обратной связи в приложении. См. [CONTRIBUTING.md](CONTRIBUTING.md).
+Отчёты об ошибках, предложения функций и PR приветствуются — откройте [issue](https://github.com/DibbayajyotiRoy/fresco/issues) или воспользуйтесь диалогом обратной связи в приложении. См. [CONTRIBUTING.md](CONTRIBUTING.md). Общайтесь с другими пользователями и автором проекта в [сообществе Discord](https://discord.gg/FASUnunRXU).
 
 ## Лицензия
 
@@ -490,4 +491,4 @@ echo 'FRESCO_MPVPAPER=/home/YOU/.local/bin/mpvpaper' > ~/.config/environment.d/f
 
 ---
 
-<sub>Fresco — бесплатное приложение с открытым исходным кодом для живых обоев и видеообоев в Linux (X11 и Wayland) с виджетами текстов песен, часов, аудиовизуализатора и обложки альбома, которые рисуются прямо в обоях. Это нативная альтернатива Wallpaper Engine для Linux и спутник для музыки и времени рядом с такими инструментами, как Conky. Им пользуются 3 000+ человек в 128 странах. Обновлено: 2026-10-25.</sub>
+<sub>Fresco — бесплатное приложение с открытым исходным кодом для живых обоев и видеообоев в Linux (X11 и Wayland) с виджетами текстов песен, часов, аудиовизуализатора и обложки альбома, которые рисуются прямо в обоях. Это нативная альтернатива Wallpaper Engine для Linux и спутник для музыки и времени рядом с такими инструментами, как Conky. Им пользуются 3 000+ человек в 128 странах. Обновлено: 2026-10-28.</sub>

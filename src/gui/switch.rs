@@ -6,11 +6,14 @@
 //! `enabled = true`, save, then `daemon_ctl::apply_blocking`, which starts
 //! `frescod` when it is not running.
 
+use std::path::{Path, PathBuf};
+
 use anyhow::{bail, Result};
 
 use super::{daemon_ctl, library, linked, window};
-use crate::config::Config;
+use crate::config::{Config, CycleSource};
 use crate::cycle;
+use crate::ipc::{Request, Response};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -69,11 +72,14 @@ pub fn run(step: Step) -> i32 {
     }
 }
 
-/// `Ok(None)`: the only candidate is already playing, so nothing was touched.
-fn switch(step: Step) -> Result<Option<String>> {
+/// Library entries as the switch pool sees them: health-checked, linked
+/// folders scanned in. Returns the config, the entries, and the pool as
+/// indices into them (display order, broken entries left out). Shared with
+/// `fresco pick`, which lists the same pool.
+pub(crate) fn load_pool() -> Result<(Config, Vec<library::LibraryEntry>, Vec<usize>)> {
     // Never fall back to defaults here: saving them would clobber a config
     // that merely failed to parse.
-    let mut config = Config::load()?;
+    let config = Config::load()?;
     let mut entries = library::load_entries()?;
     let collections = library::load_collections().unwrap_or_default();
     // `broken` is stored from whenever the GUI last ran; the GUI re-checks on
@@ -97,6 +103,88 @@ fn switch(step: Step) -> Result<Option<String>> {
             .filter_map(|id| index.get(id.as_str()).copied())
             .filter(|&i| !entries[i].broken)
             .collect();
+    Ok((config, entries, pool))
+}
+
+/// Make `entries[idx]` the current wallpaper: stamp it used, point the config
+/// at it, and save both. Applying it to the daemon is the caller's job.
+/// Returns the entry's name.
+pub(crate) fn select(
+    config: &mut Config,
+    entries: &mut [library::LibraryEntry],
+    idx: usize,
+) -> Result<String> {
+    let entry = &mut entries[idx];
+    entry.touch();
+    config.wallpaper = entry.to_wallpaper();
+    config.enabled = true;
+    let name = entry.name.clone();
+    config.save()?;
+    library::save_entries(entries).ok();
+    Ok(name)
+}
+
+/// The pool of the day/night slot that is active now, when the schedule is live
+/// and that slot draws from one (#130). Then the keys step through it instead.
+fn scheduled_source(config: &Config) -> Option<CycleSource> {
+    use chrono::Offset as _;
+    if config.schedule_paused || !config.enabled {
+        return None;
+    }
+    let sched = config.schedule.as_ref()?;
+    let now = chrono::Local::now();
+    let off = now.offset().fix().local_minus_utc() / 60;
+    crate::schedule::active(sched, now.naive_local(), off)?
+        .source
+        .cloned()
+}
+
+/// What the desktop shows now. The scheduler's pick is never written back to
+/// config.toml, so a running daemon is asked; otherwise the saved wallpaper.
+fn playing_path(config: &Config) -> Option<PathBuf> {
+    if crate::ipc::daemon_alive() {
+        if let Ok(Response::Status(s)) = crate::ipc::request(&Request::Status) {
+            return s.wallpaper_path;
+        }
+    }
+    config.wallpaper.effective_path().map(Path::to_path_buf)
+}
+
+/// Step through the scheduled slot's pool, applying the file as the library
+/// switch does. The daemon's manual-Apply hold keeps it until the next boundary.
+fn switch_within(step: Step, mut config: Config, source: &CycleSource) -> Result<Option<String>> {
+    let pool = cycle::slot_pool(source);
+    let playing = playing_path(&config);
+    let current = pool
+        .iter()
+        .position(|w| w.effective_path() == playing.as_deref());
+    let rand = cycle::random_usize();
+    let Some(slot) = pick(pool.len(), current, step, rand) else {
+        bail!("the scheduled wallpaper source has no images or videos to switch between");
+    };
+    if current == Some(slot) && config.enabled && crate::ipc::daemon_alive() {
+        return Ok(None);
+    }
+    let next = pool[slot].clone();
+    let name = next
+        .effective_path()
+        .and_then(|p| p.file_stem())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    config.wallpaper = next;
+    config.enabled = true;
+    config.save()?;
+    daemon_ctl::apply_blocking()?;
+    Ok(Some(name))
+}
+
+/// `Ok(None)`: the only candidate is already playing, so nothing was touched.
+fn switch(step: Step) -> Result<Option<String>> {
+    let config = Config::load()?;
+    if let Some(source) = scheduled_source(&config) {
+        return switch_within(step, config, &source);
+    }
+    let (mut config, mut entries, pool) = load_pool()?;
     let current = pool
         .iter()
         .position(|&i| window::entry_matches_wallpaper(&entries[i], &config.wallpaper));
@@ -111,13 +199,7 @@ fn switch(step: Step) -> Result<Option<String>> {
         return Ok(None);
     }
 
-    let entry = &mut entries[pool[slot]];
-    entry.touch();
-    config.wallpaper = entry.to_wallpaper();
-    config.enabled = true;
-    let name = entry.name.clone();
-    config.save()?;
-    library::save_entries(&entries).ok();
+    let name = select(&mut config, &mut entries, pool[slot])?;
     daemon_ctl::apply_blocking()?;
     Ok(Some(name))
 }

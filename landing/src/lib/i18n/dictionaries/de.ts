@@ -356,6 +356,13 @@ export const de: Dictionary = {
     },
   },
 
+  tutorial: {
+    title: "Videoanleitung",
+    label: "Anleitung auf Rumänisch",
+    by: (a: string) => `von ${a}`,
+    play: (t: string) => `Abspielen: ${t}`,
+  },
+
   videos: {
     kicker: "In Aktion",
     title: "Jeweils unter einer Minute. Kein Kommentar nötig.",
@@ -543,12 +550,14 @@ export const de: Dictionary = {
     tipAfter: ".",
     bug: "Fehler melden",
     feature: "Funktion vorschlagen",
+    discord: "Dem Discord beitreten",
   },
 
   footer: {
     github: "GitHub",
     license: "Lizenz",
     reportIssue: "Problem melden",
+    discord: "Discord",
     tagline: "Rust + GTK4 + mpv",
     sound: "Ton umschalten",
   },

@@ -12,6 +12,7 @@
 [![Licență GPL-3.0-or-later](https://img.shields.io/github/license/DibbayajyotiRoy/fresco?style=flat-square)](LICENSE)
 [![Starea fluxului de publicare](https://img.shields.io/github/actions/workflow/status/DibbayajyotiRoy/fresco/publish.yml?style=flat-square&label=publish)](https://github.com/DibbayajyotiRoy/fresco/actions/workflows/publish.yml)
 [![Stele pe GitHub](https://img.shields.io/github/stars/DibbayajyotiRoy/fresco?style=flat-square)](https://github.com/DibbayajyotiRoy/fresco/stargazers)
+[![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/FASUnunRXU)
 
 [Site web](https://fresco.dibbayajyoti.com) · [Instalare](#instalare) · [Medii compatibile](#medii-compatibile) · [Comparație](#fresco-vs-wallpaper-engine-hidamari-komorebi-și-mpvpaper) · [Întrebări frecvente](#întrebări-frecvente-faq) · [Widgeturi](#widgeturi-pentru-desktop-versuri-ceasuri-vizualizator-și-copertă-de-album) · [Jurnal de modificări](CHANGELOG.md) · [Issues](https://github.com/DibbayajyotiRoy/fresco/issues)
 
@@ -31,7 +32,7 @@ Fresco transformă un videoclip, un GIF, o imagine, o succesiune de imagini sau 
 - **Control:** aplicația, o paletă de comenzi cu Ctrl+K și `fresco next` / `fresco prev` / `fresco random` pentru scurtături de tastatură.
 - **Instalare:** un pachet `.deb` pentru Ubuntu, Debian, Linux Mint, Pop!_OS, elementary OS, Kali și Deepin (script dintr-o linie, descărcare manuală sau magazinul de aplicații Deepin); compilare din sursă pe Fedora, Arch și altele — vedeți [Instalare](#instalare).
 - **Licență:** gratuit și open source sub [GPL-3.0-or-later](LICENSE), fără reclame și fără cont.
-- **Utilizatori:** peste 3.000 de persoane din 128 de țări. Ultima versiune: 1.1.52.
+- **Utilizatori:** peste 3.000 de persoane din 128 de țări. Ultima versiune: 1.1.53.
 
 ## Instalare
 
@@ -89,6 +90,12 @@ Instalați Fresco, faceți clic pe **Adăugare**, alegeți videoclipul și face�
 4. Faceți clic pe **Setare ca imagine de fundal**, apoi închideți aplicația.
 
 Imaginea de fundal continuă să ruleze și după ce fereastra se închide.
+
+## Tutoriale video
+
+**[Fresco: Live Wallpaper pe Linux în 5 Minute (Ubuntu/Debian)](https://youtu.be/2d8Kq_AezR4)**, de [78_Maty](https://www.youtube.com/@78_Maty), în limba română.
+
+<a href="https://youtu.be/2d8Kq_AezR4"><img src="https://i.ytimg.com/vi/2d8Kq_AezR4/hqdefault.jpg" alt="Miniatura videoclipului: tutorial Fresco pentru fundal animat, în limba română, de 78_Maty" width="480" /></a>
 
 ## Funcții
 
@@ -477,7 +484,7 @@ Conversația este identificată printr-un tichet aleatoriu generat separat de te
 | **Licență** | [GPL-3.0-or-later](LICENSE) — gratuit și open source, fără reclame și fără cont |
 | **Limbaj și stack** | Rust, GTK4 / libadwaita, libmpv; o randare mpvpaper inclusă pe Wayland |
 | **Prima versiune** | v0.0.1, iunie 2026 |
-| **Ultima versiune** | 1.1.52 (2026-10-25) — vedeți [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) pentru cea mai nouă |
+| **Ultima versiune** | 1.1.53 (2026-10-28) — vedeți [Releases](https://github.com/DibbayajyotiRoy/fresco/releases/latest) pentru cea mai nouă |
 | **Pachete** | `.deb` (amd64), script de instalare dintr-o linie, magazinul de aplicații Deepin; compilare din sursă în rest |
 | **Limbile interfeței** | Engleză plus 13 traduceri: chineză simplificată, rusă, spaniolă, franceză, germană, portugheză (Brazilia), turcă, vietnameză, indoneziană, hindi, bengaleză, română și arabă |
 | **Utilizatori** | Peste 3.000 de persoane din 128 de țări |
@@ -487,7 +494,7 @@ Conversația este identificată printr-un tichet aleatoriu generat separat de te
 
 ## Contribuții și feedback
 
-Rapoartele de bug-uri, cererile de funcții și PR-urile sunt binevenite — deschideți un [issue](https://github.com/DibbayajyotiRoy/fresco/issues) sau folosiți dialogul de feedback din aplicație. Vedeți [CONTRIBUTING.md](CONTRIBUTING.md).
+Rapoartele de bug-uri, cererile de funcții și PR-urile sunt binevenite — deschideți un [issue](https://github.com/DibbayajyotiRoy/fresco/issues) sau folosiți dialogul de feedback din aplicație. Vedeți [CONTRIBUTING.md](CONTRIBUTING.md). Alăturați-vă [comunității de pe Discord](https://discord.gg/FASUnunRXU) ca să discutați cu ceilalți utilizatori și cu întreținătorul.
 
 ## Licență
 
@@ -495,4 +502,4 @@ Rapoartele de bug-uri, cererile de funcții și PR-urile sunt binevenite — des
 
 ---
 
-<sub>Fresco este o aplicație gratuită și open source de fundal animat și imagine de fundal video pentru Linux (X11 și Wayland), cu widgeturi de versuri, ceas, vizualizator audio și copertă de album desenate în imaginea de fundal. Este o alternativă nativă la Wallpaper Engine pentru Linux și un însoțitor de muzică și ceas pentru instrumente precum Conky. Folosit de peste 3.000 de persoane din 128 de țări. Ultima actualizare: 2026-10-25.</sub>
+<sub>Fresco este o aplicație gratuită și open source de fundal animat și imagine de fundal video pentru Linux (X11 și Wayland), cu widgeturi de versuri, ceas, vizualizator audio și copertă de album desenate în imaginea de fundal. Este o alternativă nativă la Wallpaper Engine pentru Linux și un însoțitor de muzică și ceas pentru instrumente precum Conky. Folosit de peste 3.000 de persoane din 128 de țări. Ultima actualizare: 2026-10-28.</sub>

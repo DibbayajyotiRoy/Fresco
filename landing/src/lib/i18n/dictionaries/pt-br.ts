@@ -356,6 +356,13 @@ export const ptBr: Dictionary = {
     },
   },
 
+  tutorial: {
+    title: "Tutorial em vídeo",
+    label: "Tutorial em romeno",
+    by: (a: string) => `por ${a}`,
+    play: (t: string) => `Reproduzir: ${t}`,
+  },
+
   videos: {
     kicker: "Veja funcionando",
     title: "Menos de um minuto cada. Sem narração.",
@@ -543,12 +550,14 @@ export const ptBr: Dictionary = {
     tipAfter: ".",
     bug: "Relatar um bug",
     feature: "Sugerir um recurso",
+    discord: "Entrar no Discord",
   },
 
   footer: {
     github: "GitHub",
     license: "Licença",
     reportIssue: "Relatar um problema",
+    discord: "Discord",
     tagline: "Rust + GTK4 + mpv",
     sound: "Alternar som",
   },

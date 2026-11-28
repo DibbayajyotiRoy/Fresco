@@ -53,7 +53,7 @@ use crate::userinfo;
 use crate::{t, tf};
 
 use super::daemon_ctl;
-use super::window::AppState;
+use super::window::{table_index, table_labels, AppState};
 
 /// Default timeout for every request on this page except the preview render.
 const DEFAULT_IPC_TIMEOUT: Duration = Duration::from_secs(5);
@@ -78,7 +78,8 @@ pub fn show_lockscreen_window(parent: &adw::ApplicationWindow, state: Rc<RefCell
     let dialog = adw::PreferencesWindow::new();
     dialog.set_transient_for(Some(parent));
     dialog.set_modal(true);
-    dialog.set_resizable(false);
+    dialog.set_resizable(!crate::capability::is_deepin_dde());
+    dialog.set_default_size(640, 720);
     dialog.add_css_class("tight-shadow");
     dialog.set_title(Some(t!("Lock Screen")));
 
@@ -737,34 +738,23 @@ fn apply_status(
 
 // ─── Look ─────────────────────────────────────────────────────────────────────
 
-/// "Preset default" + one entry per [`ClockTheme::ALL`]. Index 0 is `None`
-/// (follow the preset); index `i+1` is `Some(ClockTheme::ALL[i])`. Kept as a
-/// pair of pure functions (below, with the labels) rather than a stored
-/// table, since `ClockTheme::label()` is itself a `const fn` over a `const`
-/// array — there is nothing to keep in sync by hand.
-fn clock_override_labels() -> Vec<&'static str> {
-    std::iter::once(t!("Preset default"))
-        .chain(ClockTheme::ALL.iter().map(|c| t!(c.label())))
-        .collect()
-}
-
-fn clock_override_index(v: Option<ClockTheme>) -> u32 {
-    match v {
-        None => 0,
-        Some(c) => ClockTheme::ALL
-            .iter()
-            .position(|&x| x == c)
-            .map(|i| i as u32 + 1)
-            .unwrap_or(0),
-    }
-}
+/// The clock-style override picker: index 0 is `None` (follow the preset), then
+/// one row per theme. `ClockTheme::label()` is a `const fn`, so the labels can
+/// live in the const table; the list is pinned to `ClockTheme::ALL` by a test.
+const CLOCK_OVERRIDE_TABLE: [(Option<ClockTheme>, &str); 9] = [
+    (None, "Preset default"),
+    (Some(ClockTheme::Digital), ClockTheme::Digital.label()),
+    (Some(ClockTheme::Minimal), ClockTheme::Minimal.label()),
+    (Some(ClockTheme::Segment), ClockTheme::Segment.label()),
+    (Some(ClockTheme::Stacked), ClockTheme::Stacked.label()),
+    (Some(ClockTheme::Wordy), ClockTheme::Wordy.label()),
+    (Some(ClockTheme::Card), ClockTheme::Card.label()),
+    (Some(ClockTheme::Nos), ClockTheme::Nos.label()),
+    (Some(ClockTheme::Lock), ClockTheme::Lock.label()),
+];
 
 fn clock_override_from_index(i: u32) -> Option<ClockTheme> {
-    if i == 0 {
-        None
-    } else {
-        ClockTheme::ALL.get(i as usize - 1).copied()
-    }
+    CLOCK_OVERRIDE_TABLE.get(i as usize).and_then(|(v, _)| *v)
 }
 
 /// Split `[lockscreen].greeting` into what the entry text and the "Hide
@@ -902,8 +892,10 @@ fn add_look_group(
     let clock_row = adw::ComboRow::new();
     clock_row.set_title(t!("Clock style"));
     clock_row.set_subtitle(t!("Overrides the preset’s own clock look"));
-    clock_row.set_model(Some(&gtk4::StringList::new(&clock_override_labels())));
-    clock_row.set_selected(clock_override_index(cur.clock_theme));
+    clock_row.set_model(Some(&gtk4::StringList::new(&table_labels(
+        &CLOCK_OVERRIDE_TABLE,
+    ))));
+    clock_row.set_selected(table_index(&CLOCK_OVERRIDE_TABLE, cur.clock_theme));
     {
         let state = state.clone();
         clock_row.connect_selected_notify(move |row| {
@@ -964,18 +956,10 @@ fn add_look_group(
     // real `gdbus` round trips), so it is resolved exactly once, off the GTK
     // thread, and only ever *upgrades* the placeholder already showing the
     // time-only phrase — never blocks opening this page on it.
-    {
-        let (tx, rx) = async_channel::bounded(1);
-        std::thread::spawn(move || {
-            let info = userinfo::current_identity();
-            let _ = tx.send_blocking(userinfo::first_name(&info));
-        });
-        glib::spawn_future_local(async move {
-            if let Ok(name) = rx.recv().await {
-                greeting_entry.set_placeholder_text(Some(&auto_greeting_now(Some(&name))));
-            }
-        });
-    }
+    super::run_off_main(
+        || userinfo::first_name(&userinfo::current_identity()),
+        move |name| greeting_entry.set_placeholder_text(Some(&auto_greeting_now(Some(&name)))),
+    );
 
     // ── Wallpaper / dim / blur ──
     group.add(&lock_wallpaper_row(state));
@@ -1160,20 +1144,16 @@ fn add_widgets_group(
 
 // ─── Motion & power ─────────────────────────────────────────────────────────────
 
-const LIVE_VIDEO_OPTIONS: [LiveVideo; 3] = [LiveVideo::Ac, LiveVideo::Always, LiveVideo::Never];
-
-fn live_video_labels() -> [&'static str; 3] {
-    [t!("On AC power only"), t!("Always"), t!("Never")]
-}
-
-fn live_video_index(v: LiveVideo) -> u32 {
-    LIVE_VIDEO_OPTIONS.iter().position(|&x| x == v).unwrap_or(0) as u32
-}
+const LIVE_VIDEO_TABLE: [(LiveVideo, &str); 3] = [
+    (LiveVideo::Ac, "On AC power only"),
+    (LiveVideo::Always, "Always"),
+    (LiveVideo::Never, "Never"),
+];
 
 fn live_video_from_index(i: u32) -> LiveVideo {
-    LIVE_VIDEO_OPTIONS
+    LIVE_VIDEO_TABLE
         .get(i as usize)
-        .copied()
+        .map(|(v, _)| *v)
         .unwrap_or_default()
 }
 
@@ -1192,8 +1172,10 @@ fn add_motion_group(
     // selected-value label ("On AC power only") for width and was clipping
     // it to "On AC po…".
     row.set_subtitle(t!("Video on the lock screen uses more battery"));
-    row.set_model(Some(&gtk4::StringList::new(&live_video_labels())));
-    row.set_selected(live_video_index(cur.live_video));
+    row.set_model(Some(&gtk4::StringList::new(&table_labels(
+        &LIVE_VIDEO_TABLE,
+    ))));
+    row.set_selected(table_index(&LIVE_VIDEO_TABLE, cur.live_video));
     {
         let state = state.clone();
         row.connect_selected_notify(move |row| {
@@ -1353,7 +1335,6 @@ fn open_preview_window(
     let win = gtk4::Window::new();
     win.set_transient_for(Some(parent));
     win.set_modal(true);
-    win.set_resizable(false);
     win.set_decorated(false);
     win.set_title(Some(t!("Lock screen preview")));
 
@@ -1595,16 +1576,7 @@ fn spawn_ipc(
     timeout: Duration,
     on_done: impl FnOnce(anyhow::Result<Response>) + 'static,
 ) {
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let result = ipc::request_with_timeout(&req, timeout);
-        let _ = tx.send_blocking(result);
-    });
-    glib::spawn_future_local(async move {
-        if let Ok(result) = rx.recv().await {
-            on_done(result);
-        }
-    });
+    super::run_off_main(move || ipc::request_with_timeout(&req, timeout), on_done);
 }
 
 /// [`Request::Status`], reduced to the one field this page cares about.
@@ -1864,10 +1836,10 @@ mod tests {
 
     #[test]
     fn clock_override_index_round_trips_every_theme_and_none() {
-        assert_eq!(clock_override_index(None), 0);
+        assert_eq!(table_index(&CLOCK_OVERRIDE_TABLE, None), 0);
         assert_eq!(clock_override_from_index(0), None);
         for (i, theme) in ClockTheme::ALL.iter().enumerate() {
-            let idx = clock_override_index(Some(*theme));
+            let idx = table_index(&CLOCK_OVERRIDE_TABLE, Some(*theme));
             assert_eq!(idx, i as u32 + 1, "{theme:?}");
             assert_eq!(clock_override_from_index(idx), Some(*theme));
         }
@@ -1880,7 +1852,13 @@ mod tests {
 
     #[test]
     fn clock_override_labels_has_one_entry_per_theme_plus_default() {
-        assert_eq!(clock_override_labels().len(), ClockTheme::ALL.len() + 1);
+        assert_eq!(
+            table_labels(&CLOCK_OVERRIDE_TABLE).len(),
+            ClockTheme::ALL.len() + 1
+        );
+        for (theme, (shown, _)) in ClockTheme::ALL.iter().zip(&CLOCK_OVERRIDE_TABLE[1..]) {
+            assert_eq!(*shown, Some(*theme));
+        }
     }
 
     // -- greeting round trip ------------------------------------------------------
@@ -1940,7 +1918,7 @@ mod tests {
     #[test]
     fn live_video_index_round_trips() {
         for v in [LiveVideo::Ac, LiveVideo::Always, LiveVideo::Never] {
-            assert_eq!(live_video_from_index(live_video_index(v)), v);
+            assert_eq!(live_video_from_index(table_index(&LIVE_VIDEO_TABLE, v)), v);
         }
     }
 
@@ -1951,7 +1929,7 @@ mod tests {
 
     #[test]
     fn live_video_labels_are_never_empty() {
-        for l in live_video_labels() {
+        for l in table_labels(&LIVE_VIDEO_TABLE) {
             assert!(!l.trim().is_empty());
         }
     }

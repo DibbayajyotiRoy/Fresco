@@ -41,11 +41,8 @@ use std::time::Duration;
 use anyhow::Result;
 use serde::Deserialize;
 
+use crate::supabase::{with_key, URL};
 use crate::t;
-
-/// Same project/key as `supabase.rs` — RLS protects the data, not key secrecy.
-const URL: &str = "https://mmoxgmvrpiaflfnsrynx.supabase.co";
-const ANON_KEY: &str = "sb_publishable_eWKJzAuME5rstSxGyCBoHA_8hrTwkQM";
 
 /// Network timeout. Support is interactive, so this is longer than telemetry's
 /// fire-and-forget budget but still short enough not to hang the UI thread.
@@ -70,11 +67,7 @@ impl Message {
 /// Where the ticket lives: the state dir, next to the other markers, and
 /// pointedly *not* next to `install-id` in the config dir.
 fn ticket_path() -> PathBuf {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fresco")
-        .join("support-ticket")
+    crate::config::state_dir().join("support-ticket")
 }
 
 /// The ticket for this install's thread, if one has ever been opened.
@@ -110,10 +103,8 @@ pub fn has_thread() -> bool {
 }
 
 fn post(rpc: &str, payload: serde_json::Value) -> Result<ureq::Response> {
-    Ok(ureq::post(&format!("{URL}/rest/v1/rpc/{rpc}"))
+    Ok(with_key(ureq::post(&format!("{URL}/rest/v1/rpc/{rpc}")))
         .timeout(TIMEOUT)
-        .set("apikey", ANON_KEY)
-        .set("Authorization", &format!("Bearer {ANON_KEY}"))
         .set("Content-Type", "application/json")
         .send_json(payload)?)
 }
@@ -214,11 +205,7 @@ pub fn mark_read() {
 /// Marker recording how many messages had been seen last time the user looked,
 /// so a reply arriving while the app is closed can be announced on next launch.
 fn seen_marker() -> PathBuf {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fresco")
-        .join("support-seen")
+    crate::config::state_dir().join("support-seen")
 }
 
 /// How many messages the user has already been shown.

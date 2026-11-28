@@ -1039,23 +1039,12 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::os::unix::fs::PermissionsExt;
 
+    use crate::test_tempdir;
+
     const NO_WAIT: Patience = Patience {
         tries: 2,
         step: Duration::ZERO,
     };
-
-    fn tempdir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "fresco-dde-lock-test-{tag}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     /// A fake Deepin: holds the greeter background, and can be told to refuse
     /// requests or to take them without ever applying them. It has no
@@ -1136,7 +1125,7 @@ mod tests {
 
     #[test]
     fn grading_bakes_in_dim_and_blur_and_leaves_a_plain_frame_untouched() {
-        let dir = tempdir("grade");
+        let dir = test_tempdir("grade");
         let path = dir.join("frame.png");
         let save = |img: &image::RgbaImage| img.save(&path).unwrap();
         let open = || image::open(&path).unwrap().to_rgba8();
@@ -1316,7 +1305,7 @@ mod tests {
 
     #[test]
     fn first_sync_saves_the_original_and_shows_the_frame() {
-        let root = tempdir("first");
+        let root = test_tempdir("first");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let frame = frame_in(&cache, 1);
@@ -1335,7 +1324,7 @@ mod tests {
 
     #[test]
     fn later_syncs_keep_the_first_original_and_sweep_the_old_frame() {
-        let root = tempdir("again");
+        let root = test_tempdir("again");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let g = Fake::showing(Some(ORIGINAL));
@@ -1357,7 +1346,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_background_is_left_completely_alone() {
-        let root = tempdir("unreadable");
+        let root = test_tempdir("unreadable");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let frame = frame_in(&cache, 1);
         let g = Fake::showing(None);
@@ -1373,7 +1362,7 @@ mod tests {
 
     #[test]
     fn a_refused_request_leaves_the_original_in_place_and_restorable_as_a_no_op() {
-        let root = tempdir("refused");
+        let root = test_tempdir("refused");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let frame = frame_in(&cache, 1);
@@ -1394,7 +1383,7 @@ mod tests {
 
     #[test]
     fn a_request_deepin_never_applies_is_reported_and_keeps_its_file() {
-        let root = tempdir("never");
+        let root = test_tempdir("never");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let frame = frame_in(&cache, 1);
         let g = Fake::showing(Some(ORIGINAL));
@@ -1409,7 +1398,7 @@ mod tests {
 
     #[test]
     fn an_unwritable_state_directory_means_no_change_at_all() {
-        let root = tempdir("nostate");
+        let root = test_tempdir("nostate");
         let cache = root.join("cache");
         let frame = frame_in(&cache, 1);
         // The state path's parent is a regular file, so it can never be created.
@@ -1426,7 +1415,7 @@ mod tests {
 
     #[test]
     fn restore_puts_the_original_back_and_clears_everything() {
-        let root = tempdir("restore");
+        let root = test_tempdir("restore");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let frame = frame_in(&cache, 1);
@@ -1450,7 +1439,7 @@ mod tests {
         // A previous run installed a frame and died: the state file holds the
         // original, DDE shows the frame. A new run syncs again (new frame),
         // then stops.
-        let root = tempdir("crash");
+        let root = test_tempdir("crash");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let old = frame_in(&cache, 1);
@@ -1469,7 +1458,7 @@ mod tests {
 
     #[test]
     fn restore_at_startup_with_the_feature_off_recovers_a_crashed_run() {
-        let root = tempdir("startup");
+        let root = test_tempdir("startup");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let frame = frame_in(&cache, 1);
@@ -1483,7 +1472,7 @@ mod tests {
 
     #[test]
     fn restore_does_not_clobber_a_picture_the_user_chose_meanwhile() {
-        let root = tempdir("userchose");
+        let root = test_tempdir("userchose");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let frame = frame_in(&cache, 1);
@@ -1502,7 +1491,7 @@ mod tests {
 
     #[test]
     fn restore_keeps_the_state_when_deepin_cannot_be_asked_or_refuses() {
-        let root = tempdir("pending");
+        let root = test_tempdir("pending");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let frame = frame_in(&cache, 1);
@@ -1525,7 +1514,7 @@ mod tests {
 
     #[test]
     fn a_corrupt_state_file_is_dropped_not_obeyed() {
-        let root = tempdir("corrupt");
+        let root = test_tempdir("corrupt");
         let state = root.join("state.json");
         let g = Fake::showing(Some("file:///c/dde-lock-1.png"));
         for junk in ["", "not json", r#"{"uri":""}"#, r#"{"nope":1}"#] {
@@ -1542,7 +1531,7 @@ mod tests {
 
     #[test]
     fn a_lost_state_file_with_our_frame_showing_still_updates_the_frame() {
-        let root = tempdir("lost");
+        let root = test_tempdir("lost");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let old = frame_in(&cache, 1);
@@ -1561,7 +1550,7 @@ mod tests {
 
     #[test]
     fn frames_with_awkward_names_round_trip_through_deepins_decoding() {
-        let root = tempdir("名 前");
+        let root = test_tempdir("名 前");
         let (state, cache) = (root.join("state.json"), root.join("c a'che"));
         let dirs = vec![cache.clone()];
         let frame = frame_in(&cache, 1);
@@ -1594,7 +1583,7 @@ mod tests {
 
     #[test]
     fn a_private_ancestor_is_found_and_a_searchable_chain_is_not() {
-        let root = tempdir("perm");
+        let root = test_tempdir("perm");
         let inner = root.join("a").join("b");
         std::fs::create_dir_all(&inner).unwrap();
         let file = inner.join("x.png");
@@ -1617,7 +1606,7 @@ mod tests {
     #[test]
     fn the_shared_dir_is_created_0755_and_reused() {
         let uid = crate::userinfo::current_uid().unwrap();
-        let dir = tempdir("shared").join(format!("fresco-{uid}"));
+        let dir = test_tempdir("shared").join(format!("fresco-{uid}"));
 
         assert_eq!(secure_shared_dir(&dir, uid), Some(dir.clone()));
         let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
@@ -1629,7 +1618,7 @@ mod tests {
     #[test]
     fn the_shared_dir_is_refused_when_it_cannot_be_trusted() {
         let uid = crate::userinfo::current_uid().unwrap();
-        let root = tempdir("untrusted");
+        let root = test_tempdir("untrusted");
 
         // A symlink planted at the predictable name.
         let target = root.join("elsewhere");
@@ -1658,7 +1647,7 @@ mod tests {
     #[test]
     fn a_mode_stripped_shared_dir_is_repaired() {
         let uid = crate::userinfo::current_uid().unwrap();
-        let dir = tempdir("repair");
+        let dir = test_tempdir("repair");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 
         assert_eq!(secure_shared_dir(&dir, uid), Some(dir.clone()));
@@ -1668,7 +1657,7 @@ mod tests {
 
     #[test]
     fn sweeping_removes_only_our_frames_and_honours_keep() {
-        let root = tempdir("sweep");
+        let root = test_tempdir("sweep");
         let a = frame_in(&root, 1);
         let b = frame_in(&root, 2);
         let other = root.join("overview-1.png");
@@ -1768,7 +1757,7 @@ mod tests {
 
     #[test]
     fn a_copy_in_the_store_is_what_the_greeter_names() {
-        let root = tempdir("copy");
+        let root = test_tempdir("copy");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let frame = frame_in(&cache, 1);
@@ -1792,7 +1781,7 @@ mod tests {
 
     #[test]
     fn a_new_copy_replaces_the_old_one_but_never_deletes_itself() {
-        let root = tempdir("slot");
+        let root = test_tempdir("slot");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let g = Fake::showing(Some(ORIGINAL));
@@ -1814,7 +1803,7 @@ mod tests {
 
     #[test]
     fn without_a_store_the_frame_is_installed_in_place_as_before() {
-        let root = tempdir("nostore");
+        let root = test_tempdir("nostore");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let frame = frame_in(&cache, 1);
@@ -1834,7 +1823,7 @@ mod tests {
 
     #[test]
     fn falling_back_to_the_frame_drops_copies_an_earlier_run_left() {
-        let root = tempdir("fallback");
+        let root = test_tempdir("fallback");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let g = Fake::showing(Some(ORIGINAL));
@@ -1850,7 +1839,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_picture_is_reported_with_the_service_that_cannot_read_it() {
-        let root = tempdir("blur");
+        let root = test_tempdir("blur");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let g = Fake::showing(Some(ORIGINAL));
         g.blur.set(Some(false));
@@ -1874,7 +1863,7 @@ mod tests {
 
     #[test]
     fn a_refused_request_deletes_a_fresh_copy_but_not_one_already_showing() {
-        let root = tempdir("refusedcopy");
+        let root = test_tempdir("refusedcopy");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let g = Fake::showing(Some(ORIGINAL));
@@ -1900,7 +1889,7 @@ mod tests {
 
     #[test]
     fn restore_gives_the_original_back_and_deletes_the_copy() {
-        let root = tempdir("restorecopy");
+        let root = test_tempdir("restorecopy");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let g = Fake::showing(Some(ORIGINAL));
@@ -1916,7 +1905,7 @@ mod tests {
 
     #[test]
     fn restore_keeps_the_copy_while_it_is_still_on_screen() {
-        let root = tempdir("keepcopy");
+        let root = test_tempdir("keepcopy");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let g = Fake::showing(Some(ORIGINAL));
@@ -1932,7 +1921,7 @@ mod tests {
 
     #[test]
     fn restore_deletes_the_copy_even_when_the_user_chose_another_picture() {
-        let root = tempdir("userchosecopy");
+        let root = test_tempdir("userchosecopy");
         let (state, cache) = (root.join("state.json"), root.join("cache"));
         let dirs = vec![cache.clone()];
         let g = Fake::showing(Some(ORIGINAL));
@@ -1948,7 +1937,7 @@ mod tests {
 
     #[test]
     fn a_state_file_from_before_copies_still_loads() {
-        let root = tempdir("oldstate");
+        let root = test_tempdir("oldstate");
         let state = root.join("state.json");
         std::fs::write(&state, format!(r#"{{"uri":"{ORIGINAL}"}}"#)).unwrap();
         assert!(matches!(

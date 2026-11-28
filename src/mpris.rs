@@ -38,8 +38,9 @@
 //! output. `dde.rs`'s `parse_first_string` must **not** be reused for
 //! `Metadata`; see [`GVal`].
 
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::cli::Bus;
 
 /// D-Bus well-known-name prefix every MPRIS player registers under. Matched as
 /// a **prefix**: real names look like `org.mpris.MediaPlayer2.vlc` and
@@ -55,7 +56,7 @@ pub const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 /// `gdbus --timeout` in seconds. Short on purpose: a wedged player must not
 /// hold a worker thread for the default 25s. Two seconds is ~600x the measured
 /// 3.1ms round trip.
-const CALL_TIMEOUT_SECS: &str = "2";
+const CALL_TIMEOUT_SECS: u32 = 2;
 
 /// The MPRIS-blessed "no track" object path. Players emit it between tracks;
 /// it is not a usable track identity.
@@ -141,14 +142,6 @@ impl GVal {
     pub fn as_array(&self) -> Option<&[GVal]> {
         match self {
             GVal::Arr(v) => Some(v.as_slice()),
-            _ => None,
-        }
-    }
-
-    /// The fields, if this is a [`GVal::Tuple`].
-    pub fn as_tuple(&self) -> Option<&[GVal]> {
-        match self {
-            GVal::Tuple(v) => Some(v.as_slice()),
             _ => None,
         }
     }
@@ -745,40 +738,23 @@ pub fn parse_status(out: &str) -> Option<PlaybackStatus> {
 // Queries (blocking — never call these from the daemon loop)
 // ---------------------------------------------------------------------------
 
-/// True when the `gdbus` binary this module drives is on `PATH`.
-///
-/// Exists so a caller can tell "no player is running" (the overwhelmingly
-/// common reason [`list_players`] is empty, and not worth a word) from "the
-/// tool we ask with is not installed" (a packaging problem the user can fix in
-/// five seconds, but only if somebody names it). `gdbus_call` itself must
-/// stay quiet — it fails constantly and by design as players come and go — so
-/// the check belongs at the point a feature turns on, not in the hot path.
-pub fn gdbus_available() -> bool {
-    std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).any(|d| d.join("gdbus").is_file()))
-        .unwrap_or(false)
-}
-
 /// Run `gdbus call --session` with a short timeout; stdout on success.
 ///
 /// `--timeout` is the guard against a wedged player: without it `gdbus` waits
 /// the D-Bus default of 25s. Blocking is still blocking, so every caller runs
-/// on a worker thread.
+/// on a worker thread. Failures are expected constantly (players come and go
+/// mid-poll), so they go to `debug` and never warn.
 fn gdbus_call(dest: &str, path: &str, iface_method: &str, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("gdbus");
-    cmd.args(["call", "--session", "--timeout", CALL_TIMEOUT_SECS])
-        .args(["--dest", dest, "--object-path", path])
-        .args(["--method", iface_method])
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    let out = cmd.output().ok()?;
-    if !out.status.success() {
-        // Expected constantly: players come and go mid-poll. Never warn.
-        log::debug!("mpris: {iface_method} on {dest} failed");
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    crate::cli::gdbus_call(
+        Bus::Session,
+        Some(CALL_TIMEOUT_SECS),
+        dest,
+        path,
+        iface_method,
+        args,
+    )
+    .inspect_err(|_| log::debug!("mpris: {iface_method} on {dest} failed"))
+    .ok()
 }
 
 /// Every MPRIS player currently on the session bus, in bus order.

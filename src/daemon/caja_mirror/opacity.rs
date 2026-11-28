@@ -220,7 +220,7 @@ impl Hider {
 /// Idempotent, and a no-op without a state file, so it is safe at every start
 /// and on every desktop. Opens its own connection: no mirror is running when
 /// this matters.
-pub(super) fn restore_saved() {
+pub(in crate::daemon) fn restore_saved() {
     let path = state_file();
     let Ok(text) = std::fs::read_to_string(&path) else {
         return;

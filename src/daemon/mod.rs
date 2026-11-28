@@ -28,6 +28,7 @@ mod wayland_outputs;
 mod webbridge;
 #[allow(dead_code)]
 pub mod widgets;
+mod workspace;
 mod x11_fullscreen;
 mod x11win;
 
@@ -53,7 +54,7 @@ use lock::state::LockMonitor;
 use monitors::Monitor;
 use mpv::Player;
 use mpvpaper::WaylandPlayer;
-use transition::{Anim, Step, Surface};
+use transition::{loop_span, Anim, Step, Surface};
 use x11win::{Atoms, WallpaperWindow, WindowKind};
 
 /// Resolve the next auto-cycle wallpaper. When the `gui` feature is disabled the
@@ -102,6 +103,45 @@ fn auto_cycle_due(
             true
         }
     }
+}
+
+/// The due → next → log → assign step shared by the X11, Wayland and GNOME
+/// static-frame auto-cycle loops. Returns `true` when `config.wallpaper` was
+/// switched; each caller then applies it to its own hosts.
+fn advance_auto_cycle(
+    config: &mut Config,
+    last_cycle: &mut Option<Instant>,
+    now: Instant,
+    blocked: bool,
+) -> bool {
+    if !auto_cycle_due(
+        &config.auto_cycle,
+        last_cycle,
+        now,
+        blocked || !config.enabled,
+    ) {
+        return false;
+    }
+    let current = config.wallpaper.clone();
+    let Some(next) = auto_cycle_next(config, &current) else {
+        return false;
+    };
+    if let Some(path) = next.effective_path() {
+        log::info!("auto-cycle: switching to {}", path.display());
+    } else {
+        log::info!("auto-cycle: switching wallpaper");
+    }
+    config.wallpaper = next;
+    true
+}
+
+/// The four still-frame/desktop hosts that mirror the default wallpaper, in the
+/// order they must be applied.
+fn apply_desktop_hosts(config: &Config) {
+    overview::apply(&config.wallpaper);
+    cosmic_bg::apply(config);
+    dde_lock::apply(config);
+    kde_desktop::apply(config);
 }
 
 const TICK: Duration = Duration::from_millis(100);
@@ -172,9 +212,13 @@ impl PauseConfigWatch {
     }
 }
 
-/// Copy the two pause switches from `fresh` into `cached`, leaving every other
-/// field (a scheduled wallpaper swap lives only in `cached`) alone. Returns
-/// which of them changed: `(pause_on_battery, pause_on_covered)`.
+/// Copy the two pause switches and the auto-cycle settings from `fresh` into
+/// `cached`, leaving every other field (a scheduled wallpaper swap lives only
+/// in `cached`) alone. Returns which pause switches changed:
+/// `(pause_on_battery, pause_on_covered)`. The auto-cycle timer reads
+/// `cached.auto_cycle` every tick, so a new interval, shuffle or source
+/// applies without a video restart; a new interval is measured from the last
+/// switch rather than reset.
 fn adopt_pause_flags(cached: &mut Config, fresh: &Config) -> (bool, bool) {
     let changed = (
         cached.pause_on_battery != fresh.pause_on_battery,
@@ -182,6 +226,8 @@ fn adopt_pause_flags(cached: &mut Config, fresh: &Config) -> (bool, bool) {
     );
     cached.pause_on_battery = fresh.pause_on_battery;
     cached.pause_on_covered = fresh.pause_on_covered;
+    cached.pause_other_monitors = fresh.pause_other_monitors;
+    cached.auto_cycle = fresh.auto_cycle.clone();
     changed
 }
 /// Audio recovery cadence/backoff (see `AudioHeal`).
@@ -595,6 +641,9 @@ struct Renderer {
     /// This output's transition. Independent per renderer: two monitors run
     /// their own players and may be mid-transition at different phases.
     anim: Anim,
+    /// Whether this output's wallpaper asked for the smooth loop dip (see
+    /// [`loop_wanted`]). Kept in step with the wallpaper at each switch.
+    smooth_loop: bool,
     /// Last observed playback position — used to detect a cold-boot VO stall
     /// (a video whose position isn't advancing shortly after login).
     last_time_pos: std::cell::Cell<Option<f64>>,
@@ -609,12 +658,17 @@ struct Renderer {
 impl Renderer {
     /// One animation tick for this output. Returns true while animating.
     fn advance(&mut self, now: Instant) -> bool {
-        match self.slideshow.as_mut() {
+        let moving = match self.slideshow.as_mut() {
             Some(s) => advance_slideshow(&self.player, s, &mut self.anim, now),
             // No slideshow: the only thing that can be running is a wallpaper
             // change (a scheduled swap), which steps identically.
             None => self.anim.step(&self.player).animating(),
-        }
+        };
+        let wanted = self.smooth_loop && !self.applied_paused.get();
+        let fading = self.anim.loop_tick(&self.player, now, wanted, || {
+            loop_span(self.player.time_pos(), self.player.duration())
+        });
+        moving || fading
     }
 }
 
@@ -712,6 +766,14 @@ impl PlayerHandle {
             PlayerHandle::Wayland(p) => p.set_blur(sigma),
         }
     }
+    /// Screenshot the current frame and xfade `next` in over it. See
+    /// [`crate::daemon::transition::Surface::reveal`].
+    fn reveal(&self, next: &std::path::Path, effect: &str, secs: f64) -> bool {
+        match self {
+            PlayerHandle::X11(p) => p.reveal(next, effect, secs),
+            PlayerHandle::Wayland(p) => p.reveal(next, effect, secs),
+        }
+    }
 
     fn set_gamma(&self, gamma: i32) {
         match self {
@@ -748,7 +810,6 @@ impl PlayerHandle {
     /// standing example of a handle method that quietly does nothing on one
     /// backend; a widget that rendered only on Wayland would be that bug where
     /// users can see it.
-    #[allow(dead_code)] // wired up by the widget runtime (docs/WIDGETS_ROADMAP.md W1)
     fn set_overlay(&self, id: u32, ass: &str, res_x: u32, res_y: u32) {
         match self {
             PlayerHandle::X11(p) => p.set_overlay(id, ass, res_x, res_y),
@@ -757,14 +818,13 @@ impl PlayerHandle {
     }
     /// Place a raw BGRA bitmap over the wallpaper (the album-art disc).
     /// Symmetric across backends for the same reason as `set_overlay`.
-    #[allow(dead_code, clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn overlay_add(&self, id: u32, x: i32, y: i32, path: &str, w: u32, h: u32, stride: u32) {
         match self {
             PlayerHandle::X11(p) => p.overlay_add(id, x, y, path, w, h, stride),
             PlayerHandle::Wayland(p) => p.overlay_add(id, x, y, path, w, h, stride),
         }
     }
-    #[allow(dead_code)]
     fn overlay_remove(&self, id: u32) {
         match self {
             PlayerHandle::X11(p) => p.overlay_remove(id),
@@ -906,6 +966,9 @@ impl Surface for PlayerHandle {
     fn blur(&self, sigma: f64) {
         self.set_blur(sigma);
     }
+    fn reveal(&self, next: &std::path::Path, effect: &str, secs: f64) -> bool {
+        self.reveal(next, effect, secs)
+    }
 }
 
 pub struct Daemon {
@@ -929,6 +992,10 @@ pub struct Daemon {
     fullscreen_covered: std::collections::HashMap<String, String>,
     last_fullscreen_check: Instant,
     sched: SchedState,
+    /// Workspace wallpaper showing right now (`None` = the default is showing).
+    /// Level-triggered against the focused desktop on every poll; see
+    /// `check_workspace`.
+    workspace_shown: Option<Wallpaper>,
     monitors: Vec<Monitor>,
     started_at: Instant,
     last_heal_check: Instant,
@@ -1015,6 +1082,7 @@ impl Daemon {
             fullscreen_covered: std::collections::HashMap::new(),
             last_fullscreen_check: Instant::now(),
             sched: SchedState::default(),
+            workspace_shown: None,
             monitors: Vec::new(),
             started_at: Instant::now(),
             last_heal_check: Instant::now(),
@@ -1061,7 +1129,7 @@ impl Daemon {
                     .contains(&crate::lockscreen::LockWidget::Visualizer),
             );
             self.dispatch_widget_updates(cleared);
-            let geoms = self.output_geoms_all();
+            let geoms = wayland_all_output_geoms(&self.monitors);
             let ctx = self.lock.ctx(&self.config, &geoms);
             let theme = lock_widget_theme(&self.config);
             // X11 never has a `Desktop` target of its own (no host ever
@@ -1106,7 +1174,7 @@ impl Daemon {
     /// here today, but the tick still has to happen for those two targets'
     /// content (clock, battery, media) to ever update while locked.
     fn tick_lock_engine(&mut self) {
-        let geoms = self.output_geoms_all();
+        let geoms = wayland_all_output_geoms(&self.monitors);
         let np = self.widgets.now_playing();
         let Some(engine) = &mut self.lock.engine else {
             return;
@@ -1137,29 +1205,26 @@ impl Daemon {
         // leaving it waits a full interval instead of switching at once.
         let blocked = self.user_paused
             || self.battery_paused
+            || self.workspace_shown.is_some()
             || self.lock.locked
-            || self.config.performance_mode
-            || !self.config.enabled;
-        if !auto_cycle_due(&self.config.auto_cycle, &mut self.last_cycle, now, blocked) {
-            return;
+            || self.config.performance_mode;
+        if advance_auto_cycle(&mut self.config, &mut self.last_cycle, now, blocked) {
+            self.apply_auto_cycle_wallpaper();
         }
-        let current = self.config.wallpaper.clone();
-        let Some(next) = auto_cycle_next(&self.config, &current) else {
-            return;
-        };
-        if let Some(path) = next.effective_path() {
-            log::info!("auto-cycle: switching to {}", path.display());
-        } else {
-            log::info!("auto-cycle: switching wallpaper");
-        }
-        self.config.wallpaper = next.clone();
-        self.apply_auto_cycle_wallpaper();
     }
 
     /// Apply an auto-cycled wallpaper to the renderers showing the default
     /// (non-per-monitor-override) wallpaper, plus the usual still-frame hosts.
     fn apply_auto_cycle_wallpaper(&mut self) {
-        let wp = &self.config.wallpaper;
+        let wp = self.config.wallpaper.clone();
+        self.show_default_wallpaper(&wp);
+        apply_desktop_hosts(&self.config);
+    }
+
+    /// Media-only switch of every renderer showing the default wallpaper to
+    /// `wp`, keeping transitions. Renderers with a per-monitor override are
+    /// left alone (see `workspace::resolve`).
+    fn show_default_wallpaper(&mut self, wp: &Wallpaper) {
         let scaling = self.config.scaling;
         let effect = self.config.effective_transition(wp);
         for r in &mut self.renderers {
@@ -1171,15 +1236,47 @@ impl Daemon {
                 .apply_scalers(scaling, self.config.effective_power_saving(wp), wp.rotation);
             r.player.apply_crop(wp);
             r.anim.set_base(transition::crop_base(wp));
+            r.smooth_loop = loop_wanted(wp);
             if let Some(path) = wp.effective_path() {
                 r.anim.start(effect, path.to_path_buf(), &r.player);
             }
             r.cache_raised.set(false);
         }
-        overview::apply(wp);
-        cosmic_bg::apply(&self.config);
-        dde_lock::apply(&self.config);
-        kde_desktop::apply(&self.config);
+    }
+
+    /// Show the wallpaper of the desktop the user is on (issue #124). Runs in
+    /// the 250 ms fullscreen poll and does nothing while `workspaces` is empty.
+    /// Compares against what is showing each poll, so a config reload that
+    /// reverted the renderers is corrected on the next one.
+    fn check_workspace(&mut self) {
+        if self.config.workspaces.is_empty() {
+            return;
+        }
+        let Some(desktop) = self.current_x11_desktop() else {
+            return;
+        };
+        let Some(key) = workspace::x11_key(&desktop) else {
+            return;
+        };
+        let want = self.config.workspaces.get(&key).cloned();
+        if want == self.workspace_shown {
+            return;
+        }
+        let target = want
+            .clone()
+            .unwrap_or_else(|| self.config.wallpaper.clone());
+        log::info!("workspace {key}: switching wallpaper");
+        self.show_default_wallpaper(&target);
+        self.workspace_shown = want;
+    }
+
+    /// `_NET_CURRENT_DESKTOP` of the root window, if the WM publishes it.
+    fn current_x11_desktop(&self) -> Option<Vec<u32>> {
+        workspace::read_current_desktop(
+            &self.conn,
+            self.screen().root,
+            self.atoms._NET_CURRENT_DESKTOP,
+        )
     }
 
     /// Push any widget overlay whose content changed onto the renderer that
@@ -1321,7 +1418,7 @@ impl Daemon {
         {
             let wallpaper = self.config.wallpaper_for(&monitor.connector).clone();
             let wallpaper = Wallpaper {
-                transition: self.config.effective_transition(&wallpaper),
+                transition: Some(self.config.effective_transition(&wallpaper)),
                 ..wallpaper
             };
             if !wallpaper.is_configured() {
@@ -1552,6 +1649,7 @@ impl Daemon {
             player,
             slideshow,
             anim: Anim::new(transition::crop_base(wallpaper)),
+            smooth_loop: loop_wanted(wallpaper),
             last_time_pos: std::cell::Cell::new(None),
             audio_heal: AudioHeal::new(),
             cache_raised: std::cell::Cell::new(false),
@@ -1567,7 +1665,13 @@ impl Daemon {
         if let Err(e) = self.rebuild() {
             log::warn!("initial renderer build failed: {e:#}");
         }
-        sync_desktop_backgrounds(&self.config);
+        // Desktop backgrounds follow the wallpaper only while it is on.
+        if self.config.enabled {
+            overview::apply(&self.config.wallpaper);
+            cosmic_bg::apply(&self.config);
+            kde_desktop::apply(&self.config);
+        }
+        dde_lock::apply(&self.config);
         log::info!("frescod started with {} renderer(s)", self.renderers.len());
         crate::telemetry::heartbeat(
             Some("x11"),
@@ -1589,7 +1693,13 @@ impl Daemon {
                 // unblocked the GUI), so the slow full-size overview redecode
                 // happens here instead of before the reply went out.
                 if std::mem::take(&mut self.overview_pending) {
-                    sync_desktop_backgrounds(&self.config);
+                    // Desktop backgrounds follow the wallpaper only while it is on.
+                    if self.config.enabled {
+                        overview::apply(&self.config.wallpaper);
+                        cosmic_bg::apply(&self.config);
+                        kde_desktop::apply(&self.config);
+                    }
+                    dde_lock::apply(&self.config);
                 }
                 if exits_after(is_stop, is_apply, &self.config) {
                     self.shutdown();
@@ -1619,6 +1729,7 @@ impl Daemon {
             self.check_audio(now);
             if now.duration_since(self.last_fullscreen_check) >= FULLSCREEN_POLL {
                 self.check_fullscreen();
+                self.check_workspace();
                 self.last_fullscreen_check = now;
             }
             if now.duration_since(self.last_cache_check) >= LOWER_INTERVAL {
@@ -1673,9 +1784,16 @@ impl Daemon {
             // to come out of the sleep itself. It can only shorten it; see
             // `widget_wait`.
             let base = if animating { ANIM_TICK } else { TICK };
+            // The smooth loop's next sample is due the same way: it wakes the
+            // loop for the dip, and is otherwise far off.
+            let fade = self
+                .renderers
+                .iter()
+                .filter_map(|r| r.anim.loop_deadline())
+                .min();
             std::thread::sleep(widget_wait(
                 base,
-                self.widgets.next_deadline(),
+                min_instant(self.widgets.next_deadline(), fade),
                 Instant::now(),
             ));
         }
@@ -1729,17 +1847,13 @@ impl Daemon {
                 Response::Ok
             }
             Request::Status => Response::Status(self.status()),
-            Request::Update => {
-                notifier::run_updater_async();
-                Response::Ok
-            }
             Request::Lock => {
-                let geoms = self.output_geoms_all();
+                let geoms = wayland_all_output_geoms(&self.monitors);
                 let ctx = self.lock.ctx(&self.config, &geoms);
                 self.lock.lock(&ctx)
             }
             Request::LockPreview { width, height } => {
-                let geoms = self.output_geoms_all();
+                let geoms = wayland_all_output_geoms(&self.monitors);
                 let ctx = self.lock.ctx(&self.config, &geoms);
                 let np = self.widgets.now_playing();
                 let theme = lock_widget_theme(&self.config);
@@ -1751,30 +1865,16 @@ impl Daemon {
                 Response::Ok
             }
             Request::LockSetup => {
-                let geoms = self.output_geoms_all();
+                let geoms = wayland_all_output_geoms(&self.monitors);
                 let ctx = self.lock.ctx(&self.config, &geoms);
                 self.lock.lock_setup(&ctx)
             }
             Request::LockUndo => {
-                let geoms = self.output_geoms_all();
+                let geoms = wayland_all_output_geoms(&self.monitors);
                 let ctx = self.lock.ctx(&self.config, &geoms);
                 self.lock.lock_undo(&ctx)
             }
         }
-    }
-
-    /// Every currently known output, for [`HostCtx::outputs`] — unlike
-    /// [`Daemon::output_geoms`], not filtered to a widget's own target list.
-    fn output_geoms_all(&self) -> Vec<widgets::OutputGeom> {
-        self.monitors
-            .iter()
-            .map(|m| widgets::OutputGeom {
-                connector: m.connector.clone(),
-                w: u32::from(m.width),
-                h: u32::from(m.height),
-                scale_milli: m.scale_milli,
-            })
-            .collect()
     }
 
     fn status(&self) -> StatusReply {
@@ -1790,7 +1890,7 @@ impl Daemon {
             .map(|r| format!("failed to load media on {}", r.window.connector));
         let audio = self.renderers.first().and_then(|r| r.player.audio_status());
         let video = self.renderers.first().and_then(|r| r.player.video_status());
-        let geoms = self.output_geoms_all();
+        let geoms = wayland_all_output_geoms(&self.monitors);
         let ctx = self.lock.ctx(&self.config, &geoms);
         // `fullscreen_covered` values start with the cover kind label
         // ("fullscreen window (..)" / "covered window (..)").
@@ -1887,13 +1987,31 @@ impl Daemon {
         if self.renderers.is_empty() {
             return; // lock-screen-only (or Plasma): nothing here to pause
         }
-        let covered = x11_fullscreen::covered_connectors(
+        let mut covered = x11_fullscreen::covered_connectors(
             &self.conn,
             self.screen().root,
             &self.atoms,
             &self.monitors,
             self.config.effective_pause_on_covered(),
         );
+        // Only one screen animates: everything but the focused screen pauses.
+        // An unknown focus pauses nothing.
+        if self.config.pause_other_monitors && self.monitors.len() > 1 {
+            if let Some(active) = x11_fullscreen::active_connector(
+                &self.conn,
+                self.screen().root,
+                &self.atoms,
+                &self.monitors,
+            ) {
+                for m in &self.monitors {
+                    if m.connector != active {
+                        covered
+                            .entry(m.connector.clone())
+                            .or_insert_with(|| "not the active screen".to_string());
+                    }
+                }
+            }
+        }
         if covered != self.fullscreen_covered {
             for (c, what) in &covered {
                 if !self.fullscreen_covered.contains_key(c) {
@@ -2079,6 +2197,11 @@ impl Daemon {
     /// no teardown flash and the restack/NVIDIA machinery stays untouched.
     /// Pause state is a separate authority (`reconcile_pause`) and survives.
     fn check_schedule(&mut self) {
+        // A workspace wallpaper outranks the schedule while it is showing; the
+        // schedule resumes (and catches up) once the desktop changes back.
+        if self.workspace_shown.is_some() {
+            return;
+        }
         let Some(want) = self.sched.due(&self.config) else {
             return;
         };
@@ -2107,21 +2230,16 @@ impl Daemon {
                 // The new crop is where the transition must come to rest, so
                 // teach the machine about it before it starts easing anywhere.
                 r.anim.set_base(transition::crop_base(&want));
+                r.smooth_loop = loop_wanted(&want);
                 r.anim.start(effect, path.clone(), &r.player);
                 r.cache_raised.set(false); // re-check resolution for the new media
             }
         }
         // Keep the in-memory config coherent for status/describe. NEVER saved:
         // the on-disk config remains the user's own intent.
-        self.config.wallpaper.path = Some(path.clone());
-        self.config.wallpaper.rotation = want.rotation;
-        self.config.wallpaper.power_saving = want.power_saving;
-        self.config.wallpaper.crop = want.crop;
+        adopt_scheduled_media(&mut self.config.wallpaper, &want, &path);
         self.sched.applied = Some(path);
-        overview::apply(&self.config.wallpaper);
-        cosmic_bg::apply(&self.config);
-        dde_lock::apply(&self.config);
-        kde_desktop::apply(&self.config);
+        apply_desktop_hosts(&self.config);
     }
 
     /// Re-seat clones of the same video on one clock (see SYNC_INTERVAL): the
@@ -2362,6 +2480,12 @@ fn mode_after_mirror_gave_up(desktop: caja_mirror::Desktop) -> dde::Mode {
     }
 }
 
+/// Whether a wallpaper gets the smooth-loop dip: a video that asked for it.
+/// Slideshows and playlists never do; they have no single loop point.
+fn loop_wanted(wp: &Wallpaper) -> bool {
+    wp.smooth_loop && wp.kind == Kind::Video
+}
+
 /// One slideshow's per-tick step: run the animation if one is going, otherwise
 /// decide whether the dwell is up and hand the next image to [`Anim`]. Both
 /// backends call this with their own `PlayerHandle`, so the engine is written
@@ -2431,7 +2555,7 @@ fn build_slideshow(wallpaper: &Wallpaper, player: &PlayerHandle) -> Option<Slide
         last_advance: Instant::now(),
         // The wallpaper-level field is the canonical one; `slideshow.transition`
         // is the legacy copy `Config::migrate` keeps in step with it.
-        transition: wallpaper.transition,
+        transition: wallpaper.transition.unwrap_or_default(),
     })
 }
 
@@ -2508,25 +2632,80 @@ fn proc_stats(child_pids: &[u32]) -> (f32, u64) {
     (cpu, rss_pages * 4096 / 1_048_576)
 }
 
+/// Sticky day/night pool pick (#130). One process-wide pick: the scheduler tick,
+/// the manual-Apply hold and the web mirror all ask, and must agree on the file.
+static SLOT_PICK: std::sync::Mutex<crate::schedule::SlotPick> =
+    std::sync::Mutex::new(crate::schedule::SlotPick::new());
+
+/// The pool a day/night slot draws from. Without the `gui` feature the daemon
+/// has no library, so a pool-only slot has nothing to show.
+#[cfg(feature = "gui")]
+fn schedule_pool(source: &crate::config::CycleSource) -> Vec<Wallpaper> {
+    crate::cycle::slot_pool(source)
+}
+
+#[cfg(not(feature = "gui"))]
+fn schedule_pool(_source: &crate::config::CycleSource) -> Vec<Wallpaper> {
+    Vec::new()
+}
+
 /// The full wallpaper the configured schedule wants on screen right now —
 /// rotation/crop included, so a scheduled swap can reset per-wallpaper player
 /// state instead of leaking the previous wallpaper's rotation.
 pub(crate) fn schedule_desired_wallpaper(config: &Config) -> Option<Wallpaper> {
-    use chrono::Offset as _;
-    if config.schedule_paused || !config.enabled {
-        // Paused: keep the schedule config, ignore it entirely. Desktop off:
-        // there is no desktop wallpaper for it to switch.
-        return None;
-    }
-    let sched = config.schedule.as_ref()?;
-    let now = chrono::Local::now();
-    let off = now.offset().fix().local_minus_utc() / 60;
-    crate::schedule::desired(sched, now.naive_local(), off).cloned()
+    resolve_schedule(config, &SLOT_PICK, schedule_pool)
 }
 
-/// What the configured schedule wants on screen right now (path only).
-fn schedule_desired_path(config: &Config) -> Option<PathBuf> {
-    schedule_desired_wallpaper(config).and_then(|w| w.effective_path().map(|p| p.to_path_buf()))
+/// [`schedule_desired_wallpaper`] with the pick state and the pool lookup
+/// passed in, so tests can drive it.
+fn resolve_schedule(
+    config: &Config,
+    pick: &std::sync::Mutex<crate::schedule::SlotPick>,
+    pool: impl Fn(&crate::config::CycleSource) -> Vec<Wallpaper>,
+) -> Option<Wallpaper> {
+    use chrono::Offset as _;
+    let mut pick = pick.lock().unwrap_or_else(|p| p.into_inner());
+    // Paused: keep the schedule config, ignore it entirely. Desktop off: there
+    // is no desktop wallpaper for it to switch.
+    let sched = config
+        .schedule
+        .as_ref()
+        .filter(|_| !config.schedule_paused && config.enabled);
+    let now = chrono::Local::now();
+    let off = now.offset().fix().local_minus_utc() / 60;
+    let Some(active) = sched.and_then(|s| crate::schedule::active(s, now.naive_local(), off))
+    else {
+        pick.clear();
+        return None;
+    };
+    if let (Some(slot), Some(source)) = (active.slot, active.source) {
+        let rand = {
+            use std::hash::BuildHasher;
+            std::collections::hash_map::RandomState::new().hash_one(0u8) as usize
+        };
+        if let Some(w) = pick.resolve(slot, source, || pool(source), rand, Some(&config.wallpaper))
+        {
+            return Some(w);
+        }
+        // Empty pool: fall back to the slot's own wallpaper, if it has one.
+    } else {
+        pick.clear();
+    }
+    active.fixed.cloned()
+}
+
+/// Copy a scheduled wallpaper's media into the daemon's in-memory default
+/// wallpaper, which status and the mirror read. Kind and playlist items come
+/// along too: a pool can mix images and videos, and a playlist slot must not
+/// keep the previous kind.
+fn adopt_scheduled_media(current: &mut Wallpaper, want: &Wallpaper, path: &std::path::Path) {
+    current.kind = want.kind;
+    current.paths = want.paths.clone();
+    current.path = Some(path.to_path_buf());
+    current.rotation = want.rotation;
+    current.power_saving = want.power_saving;
+    current.crop = want.crop;
+    current.smooth_loop = want.smooth_loop;
 }
 
 /// Scheduler bookkeeping shared by both backends' loops.
@@ -2549,7 +2728,8 @@ impl SchedState {
     /// match (e.g. the GUI just enabled scheduling and synced the wallpaper),
     /// no hold: the schedule is live immediately.
     fn hold_current(&mut self, config: &Config) {
-        let desired = schedule_desired_path(config);
+        let desired = schedule_desired_wallpaper(config)
+            .and_then(|w| w.effective_path().map(|p| p.to_path_buf()));
         self.hold = match (&desired, config.wallpaper.effective_path()) {
             (Some(d), Some(w)) if d.as_path() == w => None,
             _ => desired,
@@ -2675,20 +2855,6 @@ fn exits_after(stop: bool, apply: bool, config: &Config) -> bool {
     stop || (apply && !config.daemon_wanted())
 }
 
-/// Point the desktop's own background settings at a still of the wallpaper
-/// (GNOME overview, cosmic-bg, Plasma) while the desktop wallpaper is on. Off,
-/// they are left as the user's own: turning it off already restored them.
-/// Deepin's lock-screen background belongs to the lock screen, so it follows
-/// `[lockscreen]` either way.
-fn sync_desktop_backgrounds(config: &Config) {
-    if config.enabled {
-        overview::apply(&config.wallpaper);
-        cosmic_bg::apply(config);
-        kde_desktop::apply(config);
-    }
-    dde_lock::apply(config);
-}
-
 pub fn run() -> Result<()> {
     use crate::capability::{detect, Capability};
     // First, before any thread exists: termination signals become a clean
@@ -2805,24 +2971,9 @@ fn gnome_static_auto_cycle(
     now: Instant,
     locked: bool,
 ) {
-    if !auto_cycle_due(
-        &config.auto_cycle,
-        last_cycle,
-        now,
-        locked || config.performance_mode || !config.enabled,
-    ) {
+    if !advance_auto_cycle(config, last_cycle, now, locked || config.performance_mode) {
         return;
     }
-    let current = config.wallpaper.clone();
-    let Some(next) = auto_cycle_next(config, &current) else {
-        return;
-    };
-    if let Some(path) = next.effective_path() {
-        log::info!("auto-cycle: switching to {}", path.display());
-    } else {
-        log::info!("auto-cycle: switching wallpaper");
-    }
-    config.wallpaper = next;
     if config.enabled {
         overview::apply(&config.wallpaper);
         cosmic_bg::apply(config);
@@ -2862,6 +3013,10 @@ fn run_gnome_static() -> Result<()> {
     // ("blocks on the control channel between commands -> ~0% CPU").
     let mut lock_rt = LockRuntime::new();
     let mut last_cycle: Option<Instant> = None;
+    // The GUI's auto-cycle switches only save config.toml, so adopt them here.
+    // The wait is capped at CONFIG_POLL, so an otherwise idle loop wakes once
+    // every 2 s for one stat.
+    let mut config_watch = PauseConfigWatch::new();
 
     // `recv_timeout` rather than a plain blocking `recv`: this mode otherwise
     // never wakes on its own, so a daemon left running for days without an
@@ -2869,11 +3024,14 @@ fn run_gnome_static() -> Result<()> {
     // then gone quiet in the usage numbers. `heartbeat` self-throttles to
     // roughly once a day via its own marker file either way.
     loop {
-        let timeout = gnome_static_cycle_timeout(&config, last_cycle);
+        let timeout = gnome_static_cycle_timeout(&config, last_cycle).min(CONFIG_POLL);
         let (req, reply) = match commands.recv_timeout(timeout) {
             Ok(pair) => pair,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 let now = Instant::now();
+                if let Some(fresh) = config_watch.poll() {
+                    adopt_pause_flags(&mut config, &fresh);
+                }
                 lock_rt.poll(now);
                 gnome_static_auto_cycle(&mut config, &mut last_cycle, now, lock_rt.locked);
                 crate::telemetry::heartbeat(Some("gnome-static"), None, None);
@@ -2886,6 +3044,7 @@ fn run_gnome_static() -> Result<()> {
         let is_apply = matches!(req, Request::Apply);
         let resp = match req {
             Request::Apply => {
+                config_watch.mark();
                 config = Config::load().unwrap_or_else(|_| config.clone());
                 lock_rt.on_apply(&config);
                 Response::Ok
@@ -2895,10 +3054,6 @@ fn run_gnome_static() -> Result<()> {
             Request::Status => {
                 let ctx = lock_rt.ctx(&config, &[]);
                 Response::Status(static_status(&config, &lock_rt.status(&ctx, &config)))
-            }
-            Request::Update => {
-                notifier::run_updater_async();
-                Response::Ok
             }
             Request::Stop => Response::Ok,
             // GNOME static-frame mode has no live surface and no `Desktop`
@@ -3004,24 +3159,14 @@ fn wayland_auto_cycle(
     paused: bool,
     locked: bool,
 ) {
-    if !auto_cycle_due(
-        &config.auto_cycle,
+    if !advance_auto_cycle(
+        config,
         last_cycle,
         now,
-        paused || locked || config.performance_mode || !config.enabled,
+        paused || locked || config.performance_mode,
     ) {
         return;
     }
-    let current = config.wallpaper.clone();
-    let Some(next) = auto_cycle_next(config, &current) else {
-        return;
-    };
-    if let Some(path) = next.effective_path() {
-        log::info!("auto-cycle: switching to {}", path.display());
-    } else {
-        log::info!("auto-cycle: switching wallpaper");
-    }
-    config.wallpaper = next.clone();
     let transition = config.effective_transition(&config.wallpaper);
     let paused_for_outputs = false;
     for (connector, o) in outputs.iter_mut() {
@@ -3031,7 +3176,7 @@ fn wayland_auto_cycle(
         let effective_ps = config.effective_power_saving(&config.wallpaper);
         o.apply_wallpaper(
             Wallpaper {
-                transition,
+                transition: Some(transition),
                 ..config.wallpaper.clone()
             },
             config.scaling,
@@ -3144,6 +3289,11 @@ fn run_wayland_layershell() -> Result<()> {
     let mut next_output_probe = Instant::now();
     let mut probed = false;
     let mut sched = SchedState::default();
+    // Per-workspace wallpapers (issue #124). `None` source = not sway/Hyprland;
+    // with no `workspaces` configured nothing is ever queried.
+    let ws_source = workspace::Source::from_env();
+    let mut ws_shown: Option<Wallpaper> = None;
+    let mut last_ws_poll = Instant::now() - workspace::WAYLAND_POLL;
     let mut last_cycle: Option<Instant> = None;
 
     // Pause the wallpaper on any output that has a fullscreen window. Available on
@@ -3221,7 +3371,7 @@ fn run_wayland_layershell() -> Result<()> {
     for m in monitors.iter().filter(|_| !plasma && config.enabled) {
         let wallpaper = config.wallpaper_for(&m.connector).clone();
         let wallpaper = Wallpaper {
-            transition: config.effective_transition(&wallpaper),
+            transition: Some(config.effective_transition(&wallpaper)),
             ..wallpaper
         };
         if wallpaper.effective_path().is_none()
@@ -3270,7 +3420,14 @@ fn run_wayland_layershell() -> Result<()> {
         // a locked session with an active clock still wakes on the minute.
         let now0 = Instant::now();
         let lock_deadline = lock_rt.engine.as_ref().and_then(|e| e.next_deadline(now0));
-        let deadline = min_instant(widget_engine.next_deadline(), lock_deadline);
+        let fade = outputs
+            .values()
+            .filter_map(|o| o.anim.loop_deadline())
+            .min();
+        let deadline = min_instant(
+            min_instant(widget_engine.next_deadline(), lock_deadline),
+            fade,
+        );
         let tick = widget_wait(base, deadline, now0);
         match commands.recv_timeout(tick) {
             Ok((req, reply)) => {
@@ -3285,7 +3442,7 @@ fn run_wayland_layershell() -> Result<()> {
                         // widget being switched off — or one that is about to
                         // be drawn smaller — leaves its old pixels on screen
                         // with nothing left that would ever take them down.
-                        clear_wayland_widgets(&mut widget_engine, &outputs);
+                        dispatch_wayland_lock_updates(widget_engine.clear_all(), &outputs);
                         config_watch.mark();
                         config = Config::load().unwrap_or_else(|_| config.clone());
                         last_cycle = if config.auto_cycle.enabled {
@@ -3330,7 +3487,7 @@ fn run_wayland_layershell() -> Result<()> {
                             for m in &monitors {
                                 let wp = config.wallpaper_for(&m.connector).clone();
                                 let wp = Wallpaper {
-                                    transition: config.effective_transition(&wp),
+                                    transition: Some(config.effective_transition(&wp)),
                                     ..wp
                                 };
                                 let has = !plasma
@@ -3435,10 +3592,6 @@ fn run_wayland_layershell() -> Result<()> {
                             lock_rt.status(&ctx, &config),
                         ))
                     }
-                    Request::Update => {
-                        notifier::run_updater_async();
-                        Response::Ok
-                    }
                     Request::Stop => Response::Ok,
                     Request::Lock => {
                         let geoms = wayland_all_output_geoms(&monitors);
@@ -3526,7 +3679,7 @@ fn run_wayland_layershell() -> Result<()> {
                             continue;
                         }
                         let wp = Wallpaper {
-                            transition: config.effective_transition(&wp),
+                            transition: Some(config.effective_transition(&wp)),
                             ..wp
                         };
                         let ps = config.effective_power_saving(&wp);
@@ -3598,7 +3751,7 @@ fn run_wayland_layershell() -> Result<()> {
             &mut outputs,
             &mut last_cycle,
             now,
-            paused,
+            paused || ws_shown.is_some(),
             lock_rt.locked,
         );
 
@@ -3670,13 +3823,58 @@ fn run_wayland_layershell() -> Result<()> {
             o.advance(now);
         }
 
+        // Per-workspace wallpaper (issue #124): compare what the focused
+        // workspace wants with what is showing, switch media-only on the
+        // outputs without a per-monitor override. Level-triggered, like the
+        // schedule, so a reload that reverted the outputs is corrected here.
+        if let Some(src) = ws_source.as_ref() {
+            if workspace::poll_due(&config.workspaces, last_ws_poll, now) {
+                last_ws_poll = now;
+                if let Some(key) = src.current_key() {
+                    let want = config.workspaces.get(&key).cloned();
+                    if want != ws_shown {
+                        log::info!("workspace {key}: switching wallpaper");
+                        for (connector, o) in outputs.iter_mut() {
+                            let Some(wp) = workspace::resolve(
+                                config.monitors.get(connector),
+                                want.as_ref(),
+                                &config.wallpaper,
+                            ) else {
+                                continue;
+                            };
+                            let wp = wp.clone();
+                            let transition = config.effective_transition(&wp);
+                            let effective_ps = config.effective_power_saving(&wp);
+                            o.apply_wallpaper(
+                                Wallpaper {
+                                    transition: Some(transition),
+                                    ..wp
+                                },
+                                config.scaling,
+                                effective_ps,
+                                config.effective_low_memory(),
+                                false,
+                            );
+                        }
+                        ws_shown = want;
+                    }
+                }
+            }
+        }
+
         // Battery + per-output supervision on a coarse cadence.
         if now.duration_since(last_supervise) >= SUPERVISE {
             last_supervise = now;
 
             // Scheduled wallpaper swap (ROADMAP 3.3): media-only loadfile on
             // outputs showing the DEFAULT wallpaper — never a respawn.
-            if let Some(want) = sched.due(&config) {
+            // A workspace wallpaper outranks the schedule while it shows.
+            let sched_due = if ws_shown.is_none() {
+                sched.due(&config)
+            } else {
+                None
+            };
+            if let Some(want) = sched_due {
                 if let Some(path) = want.effective_path().map(|p| p.to_path_buf()) {
                     log::info!(
                         "schedule: switching default wallpaper to {}",
@@ -3702,16 +3900,11 @@ fn run_wayland_layershell() -> Result<()> {
                                     .start(config.effective_transition(&want), path.clone(), pl)
                                     .animating();
                             }
-                            o.wallpaper.path = Some(path.clone());
-                            o.wallpaper.rotation = want.rotation;
-                            o.wallpaper.power_saving = want.power_saving;
-                            o.wallpaper.crop = want.crop;
+                            adopt_scheduled_media(&mut o.wallpaper, &want, &path);
                             o.power_saving = config.effective_power_saving(&want);
                         }
                     }
-                    config.wallpaper.path = Some(path.clone());
-                    config.wallpaper.rotation = want.rotation;
-                    config.wallpaper.crop = want.crop;
+                    adopt_scheduled_media(&mut config.wallpaper, &want, &path);
                     sched.applied = Some(path);
                     kde_desktop::apply(&config);
                 }
@@ -3866,7 +4059,18 @@ fn run_wayland_layershell() -> Result<()> {
         if let Some(w) = fs_watch.as_mut().filter(|_| !outputs.is_empty()) {
             if now.duration_since(last_fs_poll) >= FS_POLL {
                 last_fs_poll = now;
-                let now_hidden = w.fullscreen_connectors(config.effective_pause_on_covered());
+                let mut now_hidden = w.fullscreen_connectors(config.effective_pause_on_covered());
+                // Only the output with the focused toplevel animates.
+                if config.pause_other_monitors && outputs.len() > 1 {
+                    let focused = w.focused_connectors();
+                    if !focused.is_empty() {
+                        for name in outputs.keys() {
+                            if !focused.contains(name) {
+                                now_hidden.insert(name.clone());
+                            }
+                        }
+                    }
+                }
                 if now_hidden != hidden {
                     // The Wayland twin of the X11 loop's "detected"/"cleared"
                     // lines: a covered output pauses and takes no widget
@@ -4042,27 +4246,6 @@ fn dispatch_wayland_lock_updates(
     }
 }
 
-/// Blank every widget overlay on every mpvpaper that is still up.
-///
-/// The Wayland twin of the X11 loop's `clear_widgets`. Overlays used to vanish
-/// here only because the mpvpaper process died; on the paths where it survives
-/// there was nothing taking them down at all.
-fn clear_wayland_widgets(
-    engine: &mut widgets::WidgetEngine,
-    outputs: &std::collections::BTreeMap<String, WlOutput>,
-) {
-    for u in engine.clear_all() {
-        for (c, o) in outputs {
-            if !u.is_for(c) {
-                continue;
-            }
-            if let Some(p) = o.player.as_ref() {
-                dispatch_widget(p, &u);
-            }
-        }
-    }
-}
-
 /// Re-seat clones of the same video on one clock (see SYNC_INTERVAL/X11
 /// `check_sync`): per-output pauses leave each mpvpaper's clock wherever it
 /// stopped, so the same file on two outputs drifts further apart forever.
@@ -4121,6 +4304,18 @@ struct OsdCache {
     pid: u32,
     mode_w: u32,
     mode_h: u32,
+}
+
+/// Whether a change from kind `from` to kind `to` can reuse the running mpv
+/// through `loadfile replace` (with the transition) instead of a respawn.
+///
+/// Image and video take the same mpv options: `build_mpv_opts` sets
+/// `image-display-duration` and `loop-file` for both and reads nothing kind
+/// specific, so one can become the other in place. Playlists and slideshows
+/// drive mpv differently and never switch this way, not even to themselves.
+fn kind_switches_in_place(from: Kind, to: Kind) -> bool {
+    let plain = |k: Kind| matches!(k, Kind::Image | Kind::Video);
+    (plain(from) && plain(to)) || (from == to && to != Kind::Slideshow)
 }
 
 struct WlOutput {
@@ -4421,9 +4616,8 @@ impl WlOutput {
             && new.mute == self.wallpaper.mute
             && new.volume == self.wallpaper.volume
             && new.crop == self.wallpaper.crop
-            && new.kind == self.wallpaper.kind
-            && new.kind != Kind::Slideshow;
-        let effect = new.transition;
+            && kind_switches_in_place(self.wallpaper.kind, new.kind);
+        let effect = new.transition.unwrap_or_default();
         self.wallpaper = new;
         self.scaling = scaling;
         self.power_saving = power_saving;
@@ -4485,10 +4679,15 @@ impl WlOutput {
             self.animating = false;
             return;
         };
-        self.animating = match self.slideshow.as_mut() {
+        let moving = match self.slideshow.as_mut() {
             Some(s) => advance_slideshow(player, s, &mut self.anim, now),
             None => self.anim.step(player).animating(),
         };
+        let wanted = loop_wanted(&self.wallpaper) && !self.applied_paused.get();
+        let fading = self.anim.loop_tick(player, now, wanted, || {
+            loop_span(player.time_pos(), player.duration())
+        });
+        self.animating = moving || fading;
     }
 
     fn set_paused(&self, paused: bool) {
@@ -5198,12 +5397,7 @@ fn decode_display(hwdec: Option<&str>) -> String {
 /// wait on a widget that somehow stayed due would be a busy loop.
 /// The earlier of two optional deadlines — `None` only when both are.
 fn min_instant(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    }
+    a.into_iter().chain(b).min()
 }
 
 fn widget_wait(base: Duration, deadline: Option<Instant>, now: Instant) -> Duration {
@@ -5448,6 +5642,41 @@ mod tests {
         assert!(auto_cycle_due(&ac, &mut last, t0 + iv * 2, false));
     }
 
+    /// The GUI's save to config.toml, end to end through the daemon's own
+    /// pieces: parse the file, adopt it, tick the timer, pick the next file.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn gui_saved_folder_cycle_is_adopted_and_walks_the_folder() {
+        let dir = std::env::temp_dir().join(format!("fresco-cycle-e2e-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.png"), b"x").unwrap();
+        std::fs::write(dir.join("b.png"), b"x").unwrap();
+        let toml = format!(
+            "[auto_cycle]\nenabled = true\ninterval_min = 1\n\
+             source = {{ kind = \"folder\", value = {:?} }}\n",
+            dir.to_str().unwrap()
+        );
+        let fresh: Config = toml::from_str(&toml).unwrap();
+        let mut cached = Config::default();
+        adopt_pause_flags(&mut cached, &fresh);
+        assert!(cached.auto_cycle.enabled);
+
+        let t0 = Instant::now();
+        let mut last = None;
+        assert!(!auto_cycle_due(&cached.auto_cycle, &mut last, t0, false));
+        let t1 = t0 + Duration::from_secs(60);
+        assert!(auto_cycle_due(&cached.auto_cycle, &mut last, t1, false));
+
+        let first = super::auto_cycle_next(&cached, &cached.wallpaper).unwrap();
+        assert_eq!(first.effective_path(), Some(dir.join("a.png").as_path()));
+        let second = super::auto_cycle_next(&cached, &first).unwrap();
+        assert_eq!(second.effective_path(), Some(dir.join("b.png").as_path()));
+        let wrapped = super::auto_cycle_next(&cached, &second).unwrap();
+        assert_eq!(wrapped.effective_path(), Some(dir.join("a.png").as_path()));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn auto_cycle_pause_or_lock_clears_the_timer_and_resume_waits_a_full_interval() {
         let ac = cycle_every(10);
@@ -5586,6 +5815,12 @@ mod tests {
         fresh.pause_on_covered = false;
         assert_eq!(adopt_pause_flags(&mut cached, &fresh), (true, true));
         assert!(cached.pause_on_battery && !cached.pause_on_covered);
+
+        // Auto-cycle settings ride along on the same poll.
+        fresh.auto_cycle.interval_min = 120;
+        fresh.auto_cycle.shuffle = true;
+        assert_eq!(adopt_pause_flags(&mut cached, &fresh), (false, false));
+        assert_eq!(cached.auto_cycle, fresh.auto_cycle);
 
         // Already in step: a second look reports nothing.
         assert_eq!(adopt_pause_flags(&mut cached, &fresh), (false, false));
@@ -5889,6 +6124,25 @@ mod tests {
         assert_eq!(o.generation, 2, "the static-frame path counts too");
     }
 
+    /// Image and video switch in place; anything involving a playlist or a
+    /// slideshow respawns as before.
+    #[test]
+    fn kind_switch_in_place_covers_image_and_video_only() {
+        use super::kind_switches_in_place as sw;
+        assert!(sw(Kind::Image, Kind::Video));
+        assert!(sw(Kind::Video, Kind::Image));
+        assert!(sw(Kind::Video, Kind::Video));
+        assert!(sw(Kind::Image, Kind::Image));
+        assert!(sw(Kind::Playlist, Kind::Playlist));
+        assert!(!sw(Kind::Video, Kind::Playlist));
+        assert!(!sw(Kind::Image, Kind::Playlist));
+        assert!(!sw(Kind::Playlist, Kind::Video));
+        assert!(!sw(Kind::Image, Kind::Slideshow));
+        assert!(!sw(Kind::Video, Kind::Slideshow));
+        assert!(!sw(Kind::Slideshow, Kind::Image));
+        assert!(!sw(Kind::Slideshow, Kind::Slideshow));
+    }
+
     /// The slideshow is now a *caller* of the transition machine rather than
     /// its owner, so the seam between the two has to hold: it hands over at the
     /// end of a dwell, keeps its hands off the player until the animation
@@ -5903,6 +6157,10 @@ mod tests {
             Transition::Slide,
             Transition::Zoom,
             Transition::Blur,
+            Transition::Wipe,
+            Transition::Grow,
+            Transition::Outer,
+            Transition::Dissolve,
         ] {
             let r = Recorder::default();
             let mut anim = Anim::new((0.0, 0.0, 0.0));
@@ -6013,6 +6271,10 @@ mod tests {
             Transition::Slide,
             Transition::Zoom,
             Transition::Blur,
+            Transition::Wipe,
+            Transition::Grow,
+            Transition::Outer,
+            Transition::Dissolve,
         ] {
             let r = Recorder::default();
             let base = (0.2, -0.1, 0.05);
@@ -6239,16 +6501,6 @@ mod tests {
         let _ = std::fs::remove_file(&media);
     }
 
-    fn have(bin: &str) -> bool {
-        std::process::Command::new("which")
-            .arg(bin)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }
-
     /// Fake mpvpaper wrapping a real headless mpv, exactly like
     /// [`crate::daemon::mpvpaper`]'s own `FAKE_MPVPAPER` fixture — an mpv
     /// spawned with `--idle=yes` stays alive (and answers IPC) even though the
@@ -6287,7 +6539,7 @@ exec mpv --idle=yes --vo=null --ao=null --no-config --no-terminal --really-quiet
     #[test]
     fn rapid_sets_do_not_inflate_restarts_or_replace_the_child() {
         use std::os::unix::fs::PermissionsExt;
-        if !have("mpv") {
+        if !crate::cli::which("mpv") {
             eprintln!(
                 "skip rapid_sets_do_not_inflate_restarts_or_replace_the_child: mpv not installed"
             );
@@ -6407,6 +6659,8 @@ mod sched_clock_jump_tests {
             night_start: "17:16".into(),
             lat: None,
             lon: None,
+            day_source: None,
+            night_source: None,
             at: vec![],
         }
     }
@@ -6502,6 +6756,8 @@ mod sched_clock_jump_tests {
                 night_start: "19:00".into(),
                 lat: None,
                 lon: None,
+                day_source: None,
+                night_source: None,
                 at: vec![crate::config::TimeSlot {
                     time: "00:00".into(),
                     wallpaper: wp("/day.mp4"),
@@ -6579,5 +6835,96 @@ mod sched_clock_jump_tests {
             playing_media_path(&swapped),
             Some(PathBuf::from("/night.mp4"))
         );
+    }
+}
+
+/// #130: the daemon side of day/night pools.
+#[cfg(test)]
+mod schedule_pool_tests {
+    use super::*;
+    use crate::config::{CycleSource, Schedule, ScheduleMode};
+    use std::path::Path;
+
+    fn img(path: &str) -> Wallpaper {
+        Wallpaper {
+            kind: Kind::Image,
+            path: Some(PathBuf::from(path)),
+            ..Default::default()
+        }
+    }
+    /// Both slots share one fixed wallpaper and one pool, so the assertions do
+    /// not depend on which half of the day the clock is in.
+    fn config(pool: bool) -> Config {
+        let src = CycleSource::Folder(PathBuf::from("/pics"));
+        Config {
+            enabled: true,
+            schedule: Some(Schedule {
+                mode: ScheduleMode::Daynight,
+                day: Some(img("/fixed.png")),
+                night: Some(img("/fixed.png")),
+                day_source: pool.then(|| src.clone()),
+                night_source: pool.then_some(src),
+                day_start: "00:00".into(),
+                night_start: "00:00".into(),
+                lat: None,
+                lon: None,
+                at: vec![],
+            }),
+            wallpaper: img("/before.png"),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn scheduled_media_takes_the_kind_and_playlist_items_of_the_slot() {
+        let mut current = Wallpaper {
+            kind: Kind::Video,
+            path: Some(PathBuf::from("/old.mp4")),
+            paths: vec![PathBuf::from("/a.mp4"), PathBuf::from("/b.mp4")],
+            ..Default::default()
+        };
+        let want = img("/new.png");
+        adopt_scheduled_media(&mut current, &want, Path::new("/new.png"));
+        assert_eq!(current.kind, Kind::Image);
+        assert!(current.paths.is_empty());
+        assert_eq!(current.path, Some(PathBuf::from("/new.png")));
+    }
+
+    #[test]
+    fn a_pool_pick_replaces_the_slot_wallpaper_with_its_own_kind() {
+        let pick = std::sync::Mutex::new(crate::schedule::SlotPick::new());
+        let video = Wallpaper {
+            kind: Kind::Video,
+            path: Some(PathBuf::from("/pics/clip.mp4")),
+            ..Default::default()
+        };
+        let got = resolve_schedule(&config(true), &pick, |_| vec![video.clone()]).unwrap();
+        assert_eq!(got.kind, Kind::Video);
+        assert_eq!(got.effective_path(), Some(Path::new("/pics/clip.mp4")));
+    }
+
+    #[test]
+    fn an_empty_pool_falls_back_to_the_slot_wallpaper() {
+        let pick = std::sync::Mutex::new(crate::schedule::SlotPick::new());
+        let got = resolve_schedule(&config(true), &pick, |_| Vec::new()).unwrap();
+        assert_eq!(got.effective_path(), Some(Path::new("/fixed.png")));
+    }
+
+    #[test]
+    fn a_slot_without_a_pool_never_touches_the_pick() {
+        let pick = std::sync::Mutex::new(crate::schedule::SlotPick::new());
+        let got = resolve_schedule(&config(false), &pick, |_| {
+            panic!("no pool to list for a fixed slot")
+        })
+        .unwrap();
+        assert_eq!(got.effective_path(), Some(Path::new("/fixed.png")));
+    }
+
+    #[test]
+    fn a_switched_off_schedule_returns_nothing() {
+        let pick = std::sync::Mutex::new(crate::schedule::SlotPick::new());
+        let mut cfg = config(true);
+        cfg.schedule_paused = true;
+        assert!(resolve_schedule(&cfg, &pick, |_| vec![img("/x.png")]).is_none());
     }
 }

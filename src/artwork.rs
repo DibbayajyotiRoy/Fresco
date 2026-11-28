@@ -281,7 +281,7 @@ fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
 /// encode a `%` in a filename are far more common than players that mean
 /// something by a malformed escape, and a decoder that fails here would lose
 /// art it could have opened.
-fn percent_decode(s: &str) -> Vec<u8> {
+pub(crate) fn percent_decode(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

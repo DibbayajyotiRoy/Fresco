@@ -15,15 +15,24 @@ pnpm build    # production build
 pnpm start    # serve the production build
 ```
 
-## Deploy to Vercel
+## Deploy to Cloudflare Workers
 
-1. Import the `DibbayajyotiRoy/fresco` repo into Vercel.
-2. **Set the project Root Directory to `landing`** (this app lives in a
-   subfolder of the Fresco repo).
-3. Add an environment variable `SITE_URL` set to your production domain (used
-   for canonical URLs, sitemap, robots, OpenGraph, and JSON-LD).
-4. Optional: add `GITHUB_TOKEN` (a public-read token) to raise the GitHub API
-   rate limit used for live download counts.
+The site runs as the Cloudflare Worker `fresco` through
+[OpenNext](https://opennext.js.org/cloudflare) (`wrangler.jsonc`,
+`open-next.config.ts`). ISR pages are cached in KV and revalidated through the
+memory queue, so the hourly numbers in `src/lib/cohort.ts` stay current.
+
+1. `npx wrangler login` once.
+2. Set the Worker secrets (the same values as `.env.local`):
+   `npx wrangler secret put SUPABASE_URL --name fresco` and
+   `npx wrangler secret put SUPABASE_ANON_KEY --name fresco`.
+3. `pnpm deploy` builds with OpenNext and uploads the Worker.
+   `pnpm preview` runs the same build locally in workerd.
+
+Optional variables: `SITE_URL` (defaults to `https://fresco.dibbayajyoti.com`;
+used for canonical URLs, sitemap, robots, OpenGraph and JSON-LD) and
+`GITHUB_TOKEN` (a public-read token that raises the GitHub API rate limit for
+live download counts).
 
 ## Languages
 

@@ -60,15 +60,6 @@ pub fn start_server() -> Result<Receiver<Command>> {
     Ok(rx)
 }
 
-/// Pure check: does a line this long (as `read_line` already read it,
-/// including its trailing `\n` if it found one) exceed [`MAX_REQUEST_LINE`]?
-/// Split out purely so the exact boundary is a plain, instant unit test
-/// rather than something only checkable indirectly through a real socket
-/// round-trip.
-fn is_oversized_request_line(line_len: usize) -> bool {
-    line_len > MAX_REQUEST_LINE
-}
-
 fn handle_conn(mut stream: UnixStream, tx: &Sender<Command>) {
     let Ok(read_half) = stream.try_clone() else {
         return;
@@ -79,8 +70,8 @@ fn handle_conn(mut stream: UnixStream, tx: &Sender<Command>) {
     // must still succeed; `Take` stopping the underlying reader right at the
     // cap would otherwise make that boundary line indistinguishable from a
     // genuinely oversized one that simply never contained a newline within
-    // the allowed span. `is_oversized_request_line` is what actually draws
-    // the line, using the length `read_line` reports either way.
+    // the allowed span. The length check below draws the line, using the
+    // length `read_line` reports either way.
     let read_result = reader
         .by_ref()
         .take(MAX_REQUEST_LINE as u64 + 1)
@@ -88,7 +79,7 @@ fn handle_conn(mut stream: UnixStream, tx: &Sender<Command>) {
     if read_result.is_err() {
         return;
     }
-    if is_oversized_request_line(line.len()) {
+    if line.len() > MAX_REQUEST_LINE {
         send_response(
             &mut stream,
             &Response::Err {
@@ -123,28 +114,9 @@ fn send_response(stream: &mut UnixStream, resp: &Response) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    // -- is_oversized_request_line: exact boundary, no socket needed --------
-
-    #[test]
-    fn oversized_boundary_is_exact() {
-        assert!(!is_oversized_request_line(MAX_REQUEST_LINE));
-        assert!(is_oversized_request_line(MAX_REQUEST_LINE + 1));
-    }
+    use crate::test_tempdir;
 
     // -- handle_conn: real UnixStream pairs, isolated temp-dir sockets -------
-
-    fn tempdir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "fresco-control-test-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     /// One connected client/server `UnixStream` pair over a throwaway socket
     /// path, so each test drives `handle_conn` exactly as the real accept
@@ -162,7 +134,7 @@ mod tests {
 
     #[test]
     fn oversized_request_line_is_rejected_with_an_err_response() {
-        let dir = tempdir("oversize");
+        let dir = test_tempdir("oversize");
         let (client, server) = connected_pair(&dir);
         let (tx, _rx) = channel::<Command>(); // never reached: rejected before dispatch
 
@@ -195,7 +167,7 @@ mod tests {
 
     #[test]
     fn well_formed_request_is_still_forwarded_and_answered() {
-        let dir = tempdir("well-formed");
+        let dir = test_tempdir("well-formed");
         let (mut client, server) = connected_pair(&dir);
         let (tx, rx) = channel::<Command>();
 
@@ -223,7 +195,7 @@ mod tests {
         // oversized nor valid JSON gets no reply at all, not an `Err` — this
         // guards against the size cap accidentally starting to answer a case
         // it was never meant to touch.
-        let dir = tempdir("invalid-json");
+        let dir = test_tempdir("invalid-json");
         let (mut client, server) = connected_pair(&dir);
         let (tx, _rx) = channel::<Command>();
 

@@ -149,7 +149,6 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -751,7 +750,7 @@ const MIN_WAIT: Duration = Duration::from_millis(50);
 /// `gdbus --timeout`, in seconds, for the one query this module makes itself.
 /// Mirrors `mpris`'s own (private) constant: a wedged player must not hold the
 /// worker for D-Bus's 25s default.
-const CALL_TIMEOUT_SECS: &str = "2";
+const CALL_TIMEOUT_SECS: u32 = 2;
 
 /// Mutable state shared with the worker thread.
 struct WorkerState {
@@ -807,7 +806,7 @@ fn lock(shared: &Shared) -> std::sync::MutexGuard<'_, WorkerState> {
 /// tick): [`mpris::gdbus_call`] deliberately stays at `debug` because it fails
 /// routinely whenever a player exits mid-poll.
 fn warn_if_no_gdbus() {
-    if mpris::gdbus_available() {
+    if crate::cli::which("gdbus") {
         return;
     }
     log::warn!(
@@ -1386,19 +1385,15 @@ fn resolve_art(np: &NowPlaying, size_px: u32) -> Arc<RgbaImage> {
 ///
 /// Once per track change, on the worker thread, never on the loop.
 fn track_url(player: &str) -> Option<String> {
-    let out = Command::new("gdbus")
-        .args(["call", "--session", "--timeout", CALL_TIMEOUT_SECS])
-        .args(["--dest", player, "--object-path", mpris::MPRIS_PATH])
-        .args(["--method", "org.freedesktop.DBus.Properties.Get"])
-        .args([mpris::PLAYER_IFACE, "Metadata"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = crate::cli::gdbus_call(
+        crate::cli::Bus::Session,
+        Some(CALL_TIMEOUT_SECS),
+        player,
+        mpris::MPRIS_PATH,
+        "org.freedesktop.DBus.Properties.Get",
+        &[mpris::PLAYER_IFACE, "Metadata"],
+    )
+    .ok()?;
     let reply = mpris::parse_gvariant(&text)?;
     // `gdbus call` always replies with a one-element tuple; `parse_gvariant`
     // unwraps the variant inside it, so the dictionary is at index 0.
@@ -4296,10 +4291,7 @@ const DRIVEN_WITHIN: Duration = Duration::from_millis(500);
 
 /// The smaller of two optional instants.
 fn min_instant(a: Option<Instant>, b: Instant) -> Option<Instant> {
-    Some(match a {
-        Some(a) => a.min(b),
-        None => b,
-    })
+    Some(a.map_or(b, |a| a.min(b)))
 }
 
 /// Resolve [`config::WidgetTheme`] into the palette the cards are drawn in.
@@ -4346,9 +4338,6 @@ mod tests {
     /// dark and light palettes use different colours for the same accent, and
     /// only `Theme::for_accent` knows both tables.
     const ACCENT: config::Accent = config::Accent::Blue;
-
-    /// A second accent, for the "a palette change repaints" tests.
-    const OTHER_ACCENT: config::Accent = config::Accent::Coral;
 
     // -- fixtures -----------------------------------------------------------
 

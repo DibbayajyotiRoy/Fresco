@@ -169,6 +169,7 @@ fn event_loop(
         AtomEnum::STRING,
         b"frescod\0Fresco\0",
     )?;
+    crate::daemon::x11win::set_pid_props(conn, win)?;
     conn.change_property8(
         PropMode::REPLACE,
         win,

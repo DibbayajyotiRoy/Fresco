@@ -236,6 +236,11 @@ fn apply_with(run: Run, state: &Path, monitors: &[String]) -> bool {
     true
 }
 
+/// Put the user's saved Xfce backdrop back (no-op when nothing was saved).
+pub(super) fn restore() {
+    restore_with(&xfconf_query, &state_file());
+}
+
 /// Put the saved values back and forget them. The state file stays when a
 /// command failed, so the next start tries again.
 fn restore_with(run: Run, state: &Path) {
@@ -291,11 +296,6 @@ fn state_file() -> std::path::PathBuf {
 /// `monitors` are the connector names.
 pub(super) fn apply(monitors: &[String]) -> bool {
     apply_with(&xfconf_query, &state_file(), monitors)
-}
-
-/// Undo [`apply`]. A no-op, without running anything, when nothing was saved.
-pub(super) fn restore() {
-    restore_with(&xfconf_query, &state_file());
 }
 
 #[cfg(test)]

@@ -379,12 +379,6 @@ impl Stack {
         r
     }
 
-    /// Take the next row and align a child of `size` inside it. The row is as
-    /// tall as the child, which is the normal case for text.
-    pub fn push_aligned(&mut self, size: Size, h: HAlign) -> Rect {
-        self.push(size.h).align(size, h, VAlign::Top)
-    }
-
     /// Advance without producing a row — extra breathing space between groups
     /// that is not the uniform `gap`.
     pub fn skip(&mut self, h: f32) {
@@ -581,15 +575,6 @@ mod tests {
         s.push(80.0);
         assert!(s.overflowed());
         assert!(s.remaining().is_empty());
-    }
-
-    #[test]
-    fn stack_aligns_a_measured_child_inside_its_row() {
-        let mut s = Stack::new(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0);
-        let r = s.push_aligned(Size::new(40.0, 12.0), HAlign::Right);
-        approx(r.right(), 100.0);
-        approx(r.h, 12.0);
-        approx(s.used(), 12.0);
     }
 
     #[test]

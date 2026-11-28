@@ -29,13 +29,13 @@ use tungstenite::client::IntoClientRequest;
 use tungstenite::http::StatusCode;
 use tungstenite::{HandshakeError, Message};
 
+use crate::supabase::{with_key, ANON_KEY};
 use crate::{t, tf};
 
-/// Project host + publishable (anon) key — same as the GUI client. Safe to ship:
-/// Row-Level Security (supabase/schema.sql) is what protects the data, letting
-/// the anon role read only published notifications.
+/// Project host, same as the GUI client (key in `supabase::ANON_KEY`). Safe to
+/// ship: Row-Level Security (supabase/schema.sql) is what protects the data,
+/// letting the anon role read only published notifications.
 const HOST: &str = "mmoxgmvrpiaflfnsrynx.supabase.co";
-const ANON_KEY: &str = "sb_publishable_eWKJzAuME5rstSxGyCBoHA_8hrTwkQM";
 
 /// The version this binary was built as — the floor for update prompts.
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -319,10 +319,7 @@ fn fetch_recent() -> anyhow::Result<Vec<Notification>> {
         "https://{HOST}/rest/v1/notifications\
          ?select=id,title,body,url,kind,version&published=eq.true&order=created_at.desc&limit=20"
     );
-    let resp = ureq::get(&url)
-        .set("apikey", ANON_KEY)
-        .set("Authorization", &format!("Bearer {ANON_KEY}"))
-        .call()?;
+    let resp = with_key(ureq::get(&url)).call()?;
     Ok(resp.into_json()?)
 }
 
@@ -348,7 +345,8 @@ fn handle_message(text: &str, seen: &mut Seen) {
 /// What clicking the notification's action button does.
 enum Click {
     OpenUrl(String),
-    /// Run the bundled updater script (download + install the latest .deb) via pkexec.
+    /// Open the GUI's updater (`fresco --update`). Not run here: the daemon has no
+    /// session for pkexec's polkit prompt.
     Update,
     /// Launch the Fresco GUI (the feedback dialog lives in its menu).
     OpenApp,
@@ -439,7 +437,7 @@ fn feedback_reminder_loop() {
     // First run: start the clock now so the first nudge lands a week from
     // install, not at first launch.
     if read_epoch(&path).is_none() {
-        write_epoch(&path, epoch_now());
+        write_epoch(&path, crate::unix_now());
     }
     loop {
         std::thread::sleep(FEEDBACK_REMINDER_POLL);
@@ -455,10 +453,10 @@ fn feedback_reminder_loop() {
             continue;
         }
         let due = read_epoch(&path)
-            .map(|t| epoch_now().saturating_sub(t) >= FEEDBACK_REMINDER_INTERVAL)
+            .map(|t| crate::unix_now().saturating_sub(t) >= FEEDBACK_REMINDER_INTERVAL)
             .unwrap_or(true);
         if due {
-            write_epoch(&path, epoch_now());
+            write_epoch(&path, crate::unix_now());
             notify(
                 t!("Enjoying Fresco?"),
                 t!("Tell us what's working and what isn't — it takes ten seconds and shapes the next release."),
@@ -466,13 +464,6 @@ fn feedback_reminder_loop() {
             );
         }
     }
-}
-
-fn epoch_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn read_epoch(path: &PathBuf) -> Option<u64> {
@@ -487,11 +478,7 @@ fn write_epoch(path: &PathBuf, epoch: u64) {
 }
 
 fn reminder_state_path() -> PathBuf {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fresco")
-        .join("feedback-reminder-epoch")
+    crate::config::state_dir().join("feedback-reminder-epoch")
 }
 
 /// Launch the Fresco GUI straight into the feedback dialog. `--feedback` is
@@ -503,14 +490,25 @@ fn open_app() {
 
 /// Start the GUI, handling the Flatpak indirection. Extra args are forwarded to
 /// a running instance over D-Bus, so this works whether the app is open or not.
-fn launch_gui(args: &[&str]) {
+/// Non-Flatpak prefers the `fresco` next to this `frescod` (same lookup as
+/// `frescod_path` in gui::daemon_ctl), so a staged or dev daemon never opens a
+/// different version from PATH.
+pub(super) fn launch_gui(args: &[&str]) {
     let result = if crate::is_flatpak() {
         let mut cmd = std::process::Command::new("flatpak");
         cmd.args(["run", "io.github.dibbayajyotiroy.Fresco"]);
         cmd.args(args);
         cmd.spawn()
     } else {
-        std::process::Command::new("fresco").args(args).spawn()
+        let fresco = std::env::current_exe()
+            .map(|mut p| {
+                p.set_file_name("fresco");
+                p
+            })
+            .ok()
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| std::path::PathBuf::from("fresco"));
+        std::process::Command::new(fresco).args(args).spawn()
     };
     if let Err(e) = result {
         log::warn!("notifier: launching the GUI failed: {e}");
@@ -518,14 +516,14 @@ fn launch_gui(args: &[&str]) {
 }
 
 /// Decide what to do with one notification. An `update` row is semver-gated; on a
-/// normal (apt/.deb) install it offers an "Update now" button that runs the
-/// updater script under the hood, while a Flatpak install (read-only, can't
+/// normal (apt/.deb) install it offers an "Update now" button that opens the GUI's
+/// updater (`fresco --update`), while a Flatpak install (read-only, can't
 /// apt-install) just links to the release page. An `info` row is a plain
 /// announcement that opens its url if it has one.
 fn handle(n: &Notification) {
     if n.kind == "update" {
         if let Some(version) = &n.version {
-            if !is_newer(version) {
+            if !crate::update::is_newer(version, CURRENT_VERSION) {
                 log::info!("notifier: update {version} not newer than {CURRENT_VERSION}; ignoring");
                 return;
             }
@@ -541,11 +539,6 @@ fn handle(n: &Notification) {
     } else {
         notify(&n.title, &n.body, None);
     }
-}
-
-/// True if `candidate` is a strictly newer semver than the running version.
-fn is_newer(candidate: &str) -> bool {
-    crate::update::is_newer(candidate, CURRENT_VERSION)
 }
 
 /// Tell the user a Wayland output gave up on live playback and fell back to a
@@ -589,7 +582,7 @@ fn notify(title: &str, body: &str, action: Option<(&str, Click)>) {
                         if invoked == "act" {
                             match click {
                                 Click::OpenUrl(url) => open_url(&url),
-                                Click::Update => run_updater(),
+                                Click::Update => launch_gui(&["--update"]),
                                 Click::OpenApp => open_app(),
                                 Click::OpenSupport => launch_gui(&[]),
                             }
@@ -607,46 +600,6 @@ pub(super) fn open_url(url: &str) {
     if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
         log::warn!("notifier: xdg-open failed: {e}");
     }
-}
-
-/// Download + install the latest .deb by running the bundled updater script as
-/// root via pkexec (the desktop's polkit agent prompts once). On success, prompt
-/// the user to restart so the new binary takes over.
-fn run_updater() {
-    let Some(script) = crate::update::updater_script() else {
-        log::warn!("notifier: updater script not found; opening releases page");
-        open_url(releases_url());
-        return;
-    };
-    log::info!(
-        "notifier: launching updater via pkexec: {}",
-        script.display()
-    );
-    match crate::update::run_updater_blocking() {
-        crate::update::UpdateOutcome::Success => {
-            notify(
-                t!("Fresco updated"),
-                t!("The latest version was installed. Restart Fresco to apply it."),
-                None,
-            );
-        }
-        crate::update::UpdateOutcome::AlreadyUpToDate => {
-            log::info!("notifier: already on the latest version; nothing to install");
-        }
-        crate::update::UpdateOutcome::Unsupported => {
-            log::warn!("notifier: unsupported install for auto-update; opening releases page");
-            open_url(releases_url());
-        }
-        crate::update::UpdateOutcome::Failed(e) => log::warn!("notifier: {e}"),
-    }
-}
-
-/// Fire-and-forget entry point for `Request::Update`: runs the updater on a
-/// background thread and reports success/failure via the same desktop
-/// notification path as the Supabase-pushed "Update now" action, without
-/// blocking the daemon's main loop.
-pub(crate) fn run_updater_async() {
-    std::thread::spawn(run_updater);
 }
 
 /// Persistent set of notification ids already shown. Lives in the daemon's state
@@ -705,11 +658,7 @@ impl Seen {
 }
 
 fn state_path() -> PathBuf {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fresco")
-        .join("seen-notifications.json")
+    crate::config::state_dir().join("seen-notifications.json")
 }
 
 #[cfg(test)]

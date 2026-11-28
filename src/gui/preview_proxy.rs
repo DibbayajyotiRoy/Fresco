@@ -41,6 +41,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use gtk4::glib;
 
 use super::library::{library_dir, LibraryEntry};
+use crate::cli::which;
 use crate::config::Kind;
 
 /// The proxy fits inside a square this many pixels on a side.
@@ -170,7 +171,7 @@ pub fn ffmpeg_args(src: &Path, out: &Path, (w, h): (u32, u32)) -> Vec<String> {
 
 /// The program and arguments to actually spawn: ffmpeg behind `nice -n 19` when
 /// `nice` exists, bare otherwise.
-fn command_line(nice: bool, ffmpeg: &[String]) -> (String, Vec<String>) {
+pub(super) fn command_line(nice: bool, ffmpeg: &[String]) -> (String, Vec<String>) {
     if nice {
         let mut argv = vec!["-n".to_string(), "19".to_string(), "ffmpeg".to_string()];
         argv.extend_from_slice(ffmpeg);
@@ -386,16 +387,11 @@ fn lock() -> MutexGuard<'static, Inner> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn in_path(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|p| std::env::split_paths(&p).any(|dir| dir.join(name).is_file()))
-}
-
 /// Whether `ffmpeg` is installed. Logs once when it is not.
 fn ffmpeg_available() -> bool {
     static FOUND: OnceLock<bool> = OnceLock::new();
     *FOUND.get_or_init(|| {
-        let found = in_path("ffmpeg");
+        let found = which("ffmpeg");
         if !found {
             log::warn!(
                 "hover previews: ffmpeg not found; large videos keep their thumbnail on hover \
@@ -406,9 +402,9 @@ fn ffmpeg_available() -> bool {
     })
 }
 
-fn nice_available() -> bool {
+pub(super) fn nice_available() -> bool {
     static FOUND: OnceLock<bool> = OnceLock::new();
-    *FOUND.get_or_init(|| in_path("nice"))
+    *FOUND.get_or_init(|| which("nice"))
 }
 
 fn fresh_proxy(dir: &Path, req: &Request) -> Option<PathBuf> {
@@ -1035,7 +1031,7 @@ mod tests {
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).contains("libx264"))
             .unwrap_or(false);
-        if !has_x264 || !in_path("ffprobe") {
+        if !has_x264 || !which("ffprobe") {
             eprintln!("skipping: ffmpeg with libx264 and ffprobe are required");
             return;
         }

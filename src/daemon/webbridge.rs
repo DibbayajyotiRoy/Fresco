@@ -153,9 +153,9 @@ fn status_json(cfg: &Config) -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     format!(
-        "{{\"app\":\"fresco\",\"version\":\"{}\",\"kind\":\"{kind}\",\"name\":\"{}\",\"source\":\"{source}\",\"changed_epoch\":{changed}}}",
+        "{{\"app\":\"fresco\",\"version\":\"{}\",\"kind\":\"{kind}\",\"name\":{},\"source\":\"{source}\",\"changed_epoch\":{changed}}}",
         env!("CARGO_PKG_VERSION"),
-        json_escape(&name),
+        serde_json::to_string(&name).expect("a str always serializes"),
     )
 }
 
@@ -275,24 +275,6 @@ fn cached_poster(src: &Path) -> Option<PathBuf> {
     Some(poster)
 }
 
-/// Minimal JSON string escaping — names are file stems, but a quote or
-/// backslash in one must not break the payload.
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,12 +346,6 @@ mod tests {
         // Must be valid JSON.
         let v: serde_json::Value = serde_json::from_str(&j).unwrap();
         assert_eq!(v["app"], "fresco");
-    }
-
-    #[test]
-    fn json_escaping() {
-        assert_eq!(json_escape("plain"), "plain");
-        assert_eq!(json_escape("a\"b\\c\nd"), "a\\\"b\\\\c\\nd");
     }
 
     // Bind-and-request integration test on an ephemeral port. The bridge

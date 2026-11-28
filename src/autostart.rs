@@ -84,7 +84,3 @@ pub fn disable() -> Result<()> {
     }
     Ok(())
 }
-
-pub fn is_enabled() -> bool {
-    autostart_path().exists()
-}

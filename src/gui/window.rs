@@ -13,14 +13,14 @@ use super::window_state;
 use super::{
     daemon_ctl, import_queue,
     library::{self, load_entries, save_entries, LibraryEntry},
-    linked, status,
+    linked, seamless, status,
 };
 use crate::{
     autostart,
     config::{
-        Accent, Clock, ClockThemeCfg, Config, Disc, Fit, GradientMode, Kind, LyricAnchor,
-        LyricStylePreset, Lyrics, PowerSaving, Scaling, ThemeMode, Transition, Visualizer,
-        VisualizerStyleCfg, WidgetTheme, Widgets, WorldClock, WorldZone,
+        Accent, Clock, ClockThemeCfg, Config, CycleSource, Disc, Fit, GradientMode, Kind,
+        LyricAnchor, LyricStylePreset, Lyrics, PowerSaving, Scaling, ThemeMode, Transition,
+        Visualizer, VisualizerStyleCfg, WidgetTheme, Widgets, WorldClock, WorldZone,
     },
     t, tf, APP_ID,
 };
@@ -34,6 +34,12 @@ pub struct FrescoApplication {
 /// instance — build_ui opens the feedback dialog right after presenting.
 static PENDING_FEEDBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Set when launched with `--update` (the daemon's "Update now" notification
+/// does this, since only the GUI's session can run pkexec). build_ui opens the
+/// install dialog once the window is up, and the startup update check is skipped
+/// so it cannot be in flight and swallow this forced check.
+static PENDING_UPDATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl FrescoApplication {
     pub fn new() -> Self {
         let app = adw::Application::new(Some(APP_ID), gio::ApplicationFlags::FLAGS_NONE);
@@ -42,22 +48,29 @@ impl FrescoApplication {
     }
 
     pub fn run(&self, args: &[String]) -> i32 {
-        // `--feedback` is ours, not GLib's: strip it before GApplication sees
-        // it, and route it via the exported "open-feedback" action so it works
-        // whether we become the primary instance or one is already running.
+        // `--feedback` and `--update` are ours, not GLib's: strip them before
+        // GApplication sees them, and route them via exported actions so they
+        // work whether we become the primary instance or one is already running.
         let feedback = args.iter().any(|a| a == "--feedback");
+        let update = crate::cli::update_requested(args);
         let argv: Vec<&str> = args
             .iter()
-            .filter(|a| a.as_str() != "--feedback")
+            .filter(|a| !matches!(a.as_str(), "--feedback" | "--update"))
             .map(String::as_str)
             .collect();
-        if feedback {
-            PENDING_FEEDBACK.store(true, std::sync::atomic::Ordering::Relaxed);
+        if feedback || update {
+            PENDING_FEEDBACK.store(feedback, std::sync::atomic::Ordering::Relaxed);
+            PENDING_UPDATE.store(update, std::sync::atomic::Ordering::Relaxed);
             if self.app.register(None::<&gio::Cancellable>).is_ok() && self.app.is_remote() {
                 // A primary instance exists: raise it and forward the intent
                 // over D-Bus instead of starting a second main loop.
                 self.app.activate();
-                self.app.activate_action("open-feedback", None);
+                if feedback {
+                    self.app.activate_action("open-feedback", None);
+                }
+                if update {
+                    self.app.activate_action("open-update", None);
+                }
                 return 0;
             }
         }
@@ -262,6 +275,9 @@ thread_local! {
     /// The Performance mode switch in the menu, so an external change to
     /// config.toml can move it. Set once by `build_behavior_page`.
     static PERFORMANCE_SWITCH: RefCell<Option<gtk4::Switch>> = const { RefCell::new(None) };
+    /// Same for the "Change wallpaper automatically" switch, which the
+    /// Advanced dialog also flips.
+    static AUTO_CYCLE_SWITCH: RefCell<Option<gtk4::Switch>> = const { RefCell::new(None) };
 }
 
 /// Keep `state.config` in step with config.toml while the window is open:
@@ -293,7 +309,7 @@ fn watch_external_config(app: &adw::Application, state: &Rc<RefCell<AppState>>) 
         let Ok(disk) = Config::load() else {
             return;
         };
-        let (moved, refresh, performance, previews) = {
+        let (moved, refresh, performance, previews, auto_cycle) = {
             // Held elsewhere (a handler mid-edit): the next change event retries.
             let Ok(mut s) = state.try_borrow_mut() else {
                 return;
@@ -303,6 +319,7 @@ fn watch_external_config(app: &adw::Application, state: &Rc<RefCell<AppState>>) 
                 s.refresh.clone(),
                 s.config.performance_mode,
                 s.config.effective_hover_previews(),
+                s.config.auto_cycle.enabled,
             )
         };
         // The tray (or a hand edit) can flip performance mode: the hover-preview
@@ -311,6 +328,11 @@ fn watch_external_config(app: &adw::Application, state: &Rc<RefCell<AppState>>) 
         PERFORMANCE_SWITCH.with(|sw| {
             if let Some(sw) = sw.borrow().as_ref() {
                 sw.set_active(performance); // the handler skips an unchanged value
+            }
+        });
+        AUTO_CYCLE_SWITCH.with(|sw| {
+            if let Some(sw) = sw.borrow().as_ref() {
+                sw.set_active(auto_cycle);
             }
         });
         if moved {
@@ -387,6 +409,8 @@ fn build_ui(app: &adw::Application) {
     let capability = crate::capability::detect();
 
     // Mark broken entries (missing source files) before showing the library.
+    // One-time transition upgrade; only the GUI rewrites these files.
+    library::migrate_transition_defaults();
     let mut entries = load_entries().unwrap_or_default();
     for e in &mut entries {
         e.check_health();
@@ -536,6 +560,23 @@ fn build_ui(app: &adw::Application) {
             show_feedback_dialog(&win_fb, state_fb.clone());
         });
         app.add_action(&open_feedback);
+    }
+    // Deep link for the daemon's "Update now" notification (`fresco --update`):
+    // a forced check that goes straight to the install dialog.
+    {
+        let win_up = window.clone();
+        let state_up = state.clone();
+        let open_update = gio::SimpleAction::new("open-update", None);
+        open_update.connect_activate(move |_, _| {
+            win_up.present();
+            super::updates::check_and_install(&win_up, state_up.clone());
+        });
+        app.add_action(&open_update);
+    }
+    if PENDING_UPDATE.load(std::sync::atomic::Ordering::Relaxed) {
+        let win_up = window.clone();
+        let state_up = state.clone();
+        glib::idle_add_local_once(move || super::updates::check_and_install(&win_up, state_up));
     }
     if !state.borrow().config.telemetry_prompted
         || state.borrow().config.telemetry_consent_version < crate::telemetry::CONSENT_VERSION
@@ -1755,6 +1796,35 @@ fn build_behavior_page(state: &Rc<RefCell<AppState>>) -> gtk4::Box {
     low_memory_hint.set_margin_end(4);
     low_memory_hint.set_margin_bottom(6);
     popover_box.append(&low_memory_hint);
+    // Only saves: the daemon adopts `auto_cycle` on its next config poll (see
+    // `adopt_pause_flags`), so no Apply and no video restart.
+    let auto_cycle_row = switch_row(
+        t!("Change wallpaper automatically"),
+        state.borrow().config.auto_cycle.enabled,
+        {
+            let state2 = state.clone();
+            move |active| {
+                let mut s = state2.borrow_mut();
+                if s.config.auto_cycle.enabled != active {
+                    s.config.auto_cycle.enabled = active;
+                    s.config.save().ok();
+                }
+            }
+        },
+    );
+    AUTO_CYCLE_SWITCH.with(|sw| {
+        *sw.borrow_mut() = auto_cycle_row.last_child().and_downcast::<gtk4::Switch>();
+    });
+    popover_box.append(&auto_cycle_row);
+    let auto_cycle_hint = gtk4::Label::new(Some(t!("Interval and source are in Advanced")));
+    auto_cycle_hint.add_css_class("dim");
+    auto_cycle_hint.set_wrap(true);
+    auto_cycle_hint.set_max_width_chars(34);
+    auto_cycle_hint.set_xalign(0.0);
+    auto_cycle_hint.set_margin_start(4);
+    auto_cycle_hint.set_margin_end(4);
+    auto_cycle_hint.set_margin_bottom(6);
+    popover_box.append(&auto_cycle_hint);
     popover_box.append(&switch_row(
         t!("Restore on login"),
         state.borrow().config.autostart,
@@ -1813,9 +1883,25 @@ fn build_behavior_page(state: &Rc<RefCell<AppState>>) -> gtk4::Box {
         },
     );
     covered_row.set_tooltip_text(Some(t!(
-        "Pauses when any large window covers 90% of the screen; fullscreen apps always pause"
+        "Pauses when windows cover 90% of the screen, even split side by side; fullscreen apps always pause"
     )));
     popover_box.append(&covered_row);
+    let other_monitors_row = switch_row(
+        t!("Animate only the active screen"),
+        state.borrow().config.pause_other_monitors,
+        {
+            let state2 = state.clone();
+            move |active| {
+                let mut s = state2.borrow_mut();
+                s.config.pause_other_monitors = active;
+                s.config.save().ok();
+            }
+        },
+    );
+    other_monitors_row.set_tooltip_text(Some(t!(
+        "With several monitors, pauses the wallpaper on every screen except the one you're using"
+    )));
+    popover_box.append(&other_monitors_row);
     // Quick schedule pause — only shown when a schedule exists. Turning it off
     // here keeps the configured day/night setup (unlike Advanced's "Off",
     // which deletes it); users kept hunting for this switch.
@@ -1984,6 +2070,12 @@ fn build_help_page(
     help_btn.set_tooltip_text(Some(t!("Opens the Fresco issue tracker in your browser")));
     popover_box.append(&help_btn);
 
+    let discord_btn = menu_item_opening_window(t!("Join the Discord community"), popover, || {
+        open_in_browser(crate::DISCORD_URL)
+    });
+    discord_btn.set_tooltip_text(Some(t!("Chat with other Fresco users and the maintainer")));
+    popover_box.append(&discord_btn);
+
     // Optional and last among the help rows: a donation link, not a nudge.
     let donate_btn = menu_item_opening_window(t!("Support Fresco on Ko-fi"), popover, || {
         open_in_browser(crate::DONATE_URL)
@@ -2061,7 +2153,7 @@ struct SectionPlan {
     title: String,
     ids: Vec<String>,
     /// True only when the section is *exactly one ordering group* shown in
-    /// manual order. [`library::move_entry_up`] swaps an entry with its
+    /// manual order. [`library::shift_entry`] swaps an entry with its
     /// neighbour **within its own collection**, so offering the arrows on a
     /// section that mixes groups (Favorites) — or one that slices a single
     /// group by kind (the Images/Videos/GIFs layout) — would move the card
@@ -3509,6 +3601,42 @@ fn show_card_menu(
         menu.append(&items);
     }
 
+    // Video-only: a crossfaded copy so the loop point blends (issue #10). Once
+    // a copy is in place the entry offers to revert instead.
+    if !from_linked_folder {
+        let (is_video, has_original) = state
+            .borrow()
+            .entries
+            .get(idx)
+            .map(|e| (matches!(e.kind, Kind::Video), e.original_path.is_some()))
+            .unwrap_or((false, false));
+        if has_original {
+            let revert = item(t!("Revert to original"));
+            let s = state.clone();
+            let p = pop.clone();
+            revert.connect_clicked(move |_| {
+                p.popdown();
+                revert_seamless(&s, idx);
+            });
+            menu.append(&revert);
+        } else if is_video && seamless::available() {
+            let make = item(t!("Make seamless loop…"));
+            let s = state.clone();
+            let p = pop.clone();
+            let parent = parent.clone();
+            make.connect_clicked(move |_| {
+                p.popdown();
+                if let Some(window) = parent
+                    .root()
+                    .and_then(|r| r.downcast::<adw::ApplicationWindow>().ok())
+                {
+                    show_seamless_dialog(&window, s.clone(), idx);
+                }
+            });
+            menu.append(&make);
+        }
+    }
+
     // Keyboard/touch-reachable twin of the hover arrows, under the same rule.
     if reorderable {
         let id = state.borrow().entries.get(idx).map(|e| e.id.clone());
@@ -3586,6 +3714,232 @@ fn show_card_menu(
     pop.popup();
 }
 
+// ─── Make seamless loop (issue #10) ───────────────────────────────────────────
+
+/// Delete the seamless copy an entry owns, if it has one. Only the generated
+/// copy: the user's original is never touched.
+fn discard_seamless_copy(entry: &LibraryEntry) {
+    if entry.original_path.is_some() {
+        if let Some(copy) = &entry.path {
+            seamless::discard(copy);
+        }
+    }
+}
+
+/// Confirm, then make a crossfaded copy of the video at `idx`. The original
+/// stays on disk; the copy is what the entry plays from then on.
+fn show_seamless_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppState>>, idx: usize) {
+    let Some(id) = state.borrow().entries.get(idx).map(|e| e.id.clone()) else {
+        return;
+    };
+    let (dialog, content) = glass_dialog(window, t!("Make seamless loop"), 440, -1);
+    let body = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+    body.set_margin_top(4);
+    body.set_margin_bottom(16);
+    body.set_margin_start(20);
+    body.set_margin_end(20);
+
+    let heading = gtk4::Label::new(Some(t!("Make this loop seamless?")));
+    heading.add_css_class("dialog-heading");
+    heading.set_xalign(0.0);
+    heading.set_wrap(true);
+    body.append(&heading);
+
+    let sub = gtk4::Label::new(Some(t!("Fresco re-encodes a copy of this video with its last second faded into its first, so the loop no longer snaps back. The copy takes about as much disk space as the original, and 4K video can take a long time. Your original file is kept, and you can revert at any time. If the video has sound, it is kept.")));
+    sub.add_css_class("dialog-sub");
+    sub.set_xalign(0.0);
+    sub.set_wrap(true);
+    body.append(&sub);
+
+    let actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    actions.set_halign(gtk4::Align::End);
+    actions.set_margin_top(8);
+    let cancel = gtk4::Button::with_label(t!("Cancel"));
+    {
+        let d = dialog.clone();
+        cancel.connect_clicked(move |_| d.close());
+    }
+    actions.append(&cancel);
+    let confirm = gtk4::Button::with_label(t!("Make seamless"));
+    confirm.add_css_class("suggested-action");
+    {
+        let d = dialog.clone();
+        let parent = window.clone();
+        confirm.connect_clicked(move |_| {
+            d.close();
+            start_seamless(&parent, state.clone(), id.clone());
+        });
+    }
+    actions.append(&confirm);
+    body.append(&actions);
+
+    content.append(&body);
+    dialog.present();
+}
+
+/// Run the encode for entry `id` in the background, behind a progress dialog
+/// whose Cancel (or closing it) kills ffmpeg.
+fn start_seamless(window: &adw::ApplicationWindow, state: Rc<RefCell<AppState>>, id: String) {
+    let Some(src) = state
+        .borrow()
+        .entries
+        .iter()
+        .find(|e| e.id == id)
+        .and_then(|e| e.path.clone())
+    else {
+        return;
+    };
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (dialog, content) = glass_dialog(window, t!("Make seamless loop"), 440, -1);
+    let body = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+    body.set_margin_top(4);
+    body.set_margin_bottom(16);
+    body.set_margin_start(20);
+    body.set_margin_end(20);
+
+    let label = gtk4::Label::new(Some(t!("Making a seamless loop…")));
+    label.add_css_class("dialog-sub");
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    body.append(&label);
+
+    let bar = gtk4::ProgressBar::new();
+    bar.set_show_text(true);
+    body.append(&bar);
+
+    let actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    actions.set_halign(gtk4::Align::End);
+    let cancel_btn = gtk4::Button::with_label(t!("Cancel"));
+    {
+        let c = cancel.clone();
+        let d = dialog.clone();
+        cancel_btn.connect_clicked(move |_| {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+            d.close();
+        });
+    }
+    actions.append(&cancel_btn);
+    body.append(&actions);
+    content.append(&body);
+    {
+        // Closing the dialog by any route cancels the encode. A finished job
+        // ignores the flag.
+        let c = cancel.clone();
+        dialog.connect_close_request(move |_| {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+            glib::Propagation::Proceed
+        });
+    }
+    dialog.present();
+
+    let rx = seamless::spawn(src.clone(), id.clone(), cancel);
+    glib::spawn_future_local(async move {
+        while let Ok(event) = rx.recv().await {
+            match event {
+                seamless::Event::Progress(f) => bar.set_fraction(f64::from(f)),
+                seamless::Event::Done(result) => {
+                    dialog.close();
+                    finish_seamless(&state, &id, &src, result);
+                    break;
+                }
+            }
+        }
+    });
+}
+
+/// Swap the entry over to the finished copy (or report why there is none).
+/// If the entry was on screen, the copy is re-applied so the desktop follows.
+fn finish_seamless(
+    state: &Rc<RefCell<AppState>>,
+    id: &str,
+    src: &std::path::Path,
+    result: Result<PathBuf, seamless::Failure>,
+) {
+    let msg = match result {
+        Ok(copy) => {
+            let swapped = {
+                let mut s = state.borrow_mut();
+                let on_disk = Config::load().unwrap_or_else(|_| s.config.clone());
+                match s
+                    .entries
+                    .iter()
+                    .position(|e| e.id == id && e.path.as_deref() == Some(src))
+                {
+                    Some(idx) => {
+                        let e = &mut s.entries[idx];
+                        let was_playing = entry_is_playing(e, &on_disk);
+                        e.original_path = Some(src.to_path_buf());
+                        e.path = Some(copy);
+                        e.check_health();
+                        save_entries(&s.entries).ok();
+                        Some((idx, was_playing))
+                    }
+                    // Entry removed or re-pointed while encoding: drop the copy.
+                    None => {
+                        seamless::discard(&copy);
+                        None
+                    }
+                }
+            };
+            let Some((idx, was_playing)) = swapped else {
+                return;
+            };
+            if was_playing {
+                apply_entry_by_idx(state.clone(), idx);
+            }
+            t!("Seamless loop ready").to_string()
+        }
+        Err(seamless::Failure::Cancelled) => t!("Seamless loop cancelled").to_string(),
+        Err(seamless::Failure::NoLength) => {
+            t!("Could not read this video's length, so no seamless loop was made.").to_string()
+        }
+        Err(seamless::Failure::TooShort { len, need }) => tf!(
+            "This video is {seconds} s long; a seamless loop needs at least {min} s.",
+            "seconds" => format!("{len:.1}"),
+            "min" => format!("{need:.0}")
+        ),
+        Err(seamless::Failure::Ffmpeg(why)) => {
+            tf!("Seamless loop failed: {reason}", "reason" => why)
+        }
+    };
+    show_toast(state, &msg);
+    let refresh = state.borrow().refresh.clone();
+    if let Some(r) = refresh {
+        r();
+    }
+}
+
+/// Go back to the video the entry had before the seamless copy: delete the
+/// copy and point the entry at the original again.
+fn revert_seamless(state: &Rc<RefCell<AppState>>, idx: usize) {
+    let (was_playing, copy) = {
+        let mut s = state.borrow_mut();
+        let on_disk = Config::load().unwrap_or_else(|_| s.config.clone());
+        let Some(e) = s.entries.get_mut(idx) else {
+            return;
+        };
+        let Some(original) = e.original_path.take() else {
+            return;
+        };
+        let was_playing = entry_is_playing(e, &on_disk);
+        let copy = e.path.replace(original);
+        e.check_health();
+        save_entries(&s.entries).ok();
+        (was_playing, copy)
+    };
+    if let Some(copy) = copy {
+        seamless::discard(&copy);
+    }
+    if was_playing {
+        apply_entry_by_idx(state.clone(), idx);
+    }
+    show_toast(state, t!("Reverted to the original video"));
+    let refresh = state.borrow().refresh.clone();
+    if let Some(r) = refresh {
+        r();
+    }
+}
+
 /// Toggle an entry's favorite flag, persist, and refresh (the Favorites
 /// section and heart glyphs re-render on refresh).
 fn toggle_favorite(state: &Rc<RefCell<AppState>>, idx: usize) {
@@ -3626,9 +3980,9 @@ fn move_entry(state: &Rc<RefCell<AppState>>, id: &str, delta: i32) {
     {
         let mut s = state.borrow_mut();
         let moved = if delta < 0 {
-            library::move_entry_up(&mut s.entries, id)
+            library::shift_entry(&mut s.entries, id, -1)
         } else {
-            library::move_entry_down(&mut s.entries, id)
+            library::shift_entry(&mut s.entries, id, 1)
         };
         if !moved {
             return;
@@ -3718,43 +4072,39 @@ fn spawn_metadata_probe(state: &Rc<RefCell<AppState>>) {
         return;
     }
 
-    let (tx, rx) = async_channel::bounded::<Vec<(String, library::MediaMeta)>>(1);
-    std::thread::spawn(move || {
-        let results: Vec<(String, library::MediaMeta)> = pending
-            .into_iter()
-            .map(|(id, path)| (id, library::probe_media(&path)))
-            .collect();
-        let _ = tx.send_blocking(results);
-    });
-
     let state = state.clone();
-    glib::spawn_future_local(async move {
-        let Ok(results) = rx.recv().await else {
-            return;
-        };
-        let mut changed = false;
-        {
-            let mut s = state.borrow_mut();
-            for (id, meta) in results {
-                if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
-                    e.width = meta.width;
-                    e.height = meta.height;
-                    e.fps = meta.fps;
-                    e.size_bytes = meta.size_bytes;
-                    changed = true;
+    super::run_off_main(
+        move || -> Vec<(String, library::MediaMeta)> {
+            pending
+                .into_iter()
+                .map(|(id, path)| (id, library::probe_media(&path)))
+                .collect()
+        },
+        move |results| {
+            let mut changed = false;
+            {
+                let mut s = state.borrow_mut();
+                for (id, meta) in results {
+                    if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
+                        e.width = meta.width;
+                        e.height = meta.height;
+                        e.fps = meta.fps;
+                        e.size_bytes = meta.size_bytes;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    save_entries(&s.entries).ok();
                 }
             }
             if changed {
-                save_entries(&s.entries).ok();
+                let refresh = state.borrow().refresh.clone();
+                if let Some(r) = refresh {
+                    r();
+                }
             }
-        }
-        if changed {
-            let refresh = state.borrow().refresh.clone();
-            if let Some(r) = refresh {
-                r();
-            }
-        }
-    });
+        },
+    );
 }
 
 /// Turn the wallpaper off and revert the desktop to its own background, without
@@ -3819,6 +4169,7 @@ fn remove_entry_by_idx(state: Rc<RefCell<AppState>>, idx: usize) {
         if let Some(thumb) = &entry.thumbnail {
             std::fs::remove_file(thumb).ok();
         }
+        discard_seamless_copy(&entry);
         super::preview_proxy::remove_for(&entry.id);
         save_entries(&s.entries).ok();
     }
@@ -3937,6 +4288,7 @@ fn remove_entries_by_ids(state: Rc<RefCell<AppState>>, ids: &std::collections::H
             if let Some(thumb) = &e.thumbnail {
                 std::fs::remove_file(thumb).ok();
             }
+            discard_seamless_copy(e);
             super::preview_proxy::remove_for(&e.id);
         }
         save_entries(&s.entries).ok();
@@ -4961,40 +5313,37 @@ pub(crate) fn spawn_thumbnail_batch(state: &Rc<RefCell<AppState>>, ids: Vec<Stri
         return;
     }
     type Thumb = (String, Option<PathBuf>, Option<u16>);
-    let (tx, rx) = async_channel::bounded::<Vec<Thumb>>(1);
-    std::thread::spawn(move || {
-        let out: Vec<Thumb> = pending
-            .into_iter()
-            .map(|mut e| {
-                e.generate_thumbnail();
-                (e.id, e.thumbnail, e.thumbnail_rotation)
-            })
-            .collect();
-        let _ = tx.send_blocking(out);
-    });
     let state = state.clone();
-    glib::spawn_future_local(async move {
-        let Ok(results) = rx.recv().await else {
-            return;
-        };
-        {
-            let mut s = state.borrow_mut();
-            for (id, thumb, baked) in results {
-                if thumb.is_none() {
-                    continue;
+    super::run_off_main(
+        move || -> Vec<Thumb> {
+            pending
+                .into_iter()
+                .map(|mut e| {
+                    e.generate_thumbnail();
+                    (e.id, e.thumbnail, e.thumbnail_rotation)
+                })
+                .collect()
+        },
+        move |results| {
+            {
+                let mut s = state.borrow_mut();
+                for (id, thumb, baked) in results {
+                    if thumb.is_none() {
+                        continue;
+                    }
+                    if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
+                        e.thumbnail = thumb;
+                        e.thumbnail_rotation = baked;
+                    }
                 }
-                if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
-                    e.thumbnail = thumb;
-                    e.thumbnail_rotation = baked;
-                }
+                save_entries(&s.entries).ok();
             }
-            save_entries(&s.entries).ok();
-        }
-        let refresh = state.borrow().refresh.clone();
-        if let Some(r) = refresh {
-            r();
-        }
-    });
+            let refresh = state.borrow().refresh.clone();
+            if let Some(r) = refresh {
+                r();
+            }
+        },
+    );
 }
 
 /// Generate one entry's thumbnail in the background and, once ready, feed it
@@ -5030,40 +5379,38 @@ fn spawn_thumbnail_for(
     else {
         return;
     };
-    let (tx, rx) = async_channel::bounded::<(Option<PathBuf>, Option<u16>)>(1);
-    std::thread::spawn(move || {
-        entry.generate_thumbnail();
-        let _ = tx.send_blocking((entry.thumbnail, entry.thumbnail_rotation));
-    });
     let state = state.clone();
-    glib::spawn_future_local(async move {
-        let Ok((thumb, baked)) = rx.recv().await else {
-            return;
-        };
-        if state.borrow().editor_gen != my_gen {
-            return; // superseded: a different entry (or none) is showing now
-        }
-        let Some(thumb) = thumb else { return };
-        {
-            let mut s = state.borrow_mut();
-            if s.draft.as_ref().is_some_and(|d| d.id == entry_id) {
-                if let Some(d) = s.draft.as_mut() {
-                    d.thumbnail = Some(thumb.clone());
-                    d.thumbnail_rotation = baked;
-                }
-                // Not in `entries` yet — nothing to save until Set commits it.
-            } else if let Some(e) = s.entries.iter_mut().find(|e| e.id == entry_id) {
-                e.thumbnail = Some(thumb.clone());
-                e.thumbnail_rotation = baked;
-                save_entries(&s.entries).ok();
+    super::run_off_main(
+        move || {
+            entry.generate_thumbnail();
+            (entry.thumbnail, entry.thumbnail_rotation)
+        },
+        move |(thumb, baked)| {
+            if state.borrow().editor_gen != my_gen {
+                return; // superseded: a different entry (or none) is showing now
             }
-        }
-        crop_editor.set_media(&thumb, baked.unwrap_or(0));
-        let refresh = state.borrow().refresh.clone();
-        if let Some(r) = refresh {
-            r();
-        }
-    });
+            let Some(thumb) = thumb else { return };
+            {
+                let mut s = state.borrow_mut();
+                if s.draft.as_ref().is_some_and(|d| d.id == entry_id) {
+                    if let Some(d) = s.draft.as_mut() {
+                        d.thumbnail = Some(thumb.clone());
+                        d.thumbnail_rotation = baked;
+                    }
+                    // Not in `entries` yet — nothing to save until Set commits it.
+                } else if let Some(e) = s.entries.iter_mut().find(|e| e.id == entry_id) {
+                    e.thumbnail = Some(thumb.clone());
+                    e.thumbnail_rotation = baked;
+                    save_entries(&s.entries).ok();
+                }
+            }
+            crop_editor.set_media(&thumb, baked.unwrap_or(0));
+            let refresh = state.borrow().refresh.clone();
+            if let Some(r) = refresh {
+                r();
+            }
+        },
+    );
 }
 
 /// "Added 7 · skipped 3 duplicates" — one toast for a whole batch.
@@ -5448,18 +5795,15 @@ fn show_link_folder_dialog(
                 recursive: deep,
                 status: library::LinkStatus::default(),
             };
-            let (tx, rx) = async_channel::bounded(1);
-            std::thread::spawn(move || {
-                let _ = tx.send_blocking(linked::scan(&link).map_or(0, |s| s.files.len()));
-            });
             let (counts, count) = (counts.clone(), count.clone());
-            glib::spawn_future_local(async move {
-                if let Ok(n) = rx.recv().await {
+            super::run_off_main(
+                move || linked::scan(&link).map_or(0, |s| s.files.len()),
+                move |n| {
                     if counts.borrow_mut().finish(generation, deep, n) {
                         count.set_text(&wallpaper_count_text(n));
                     }
-                }
-            });
+                },
+            );
         }
     };
     show_count(false);
@@ -5562,6 +5906,7 @@ fn unlink_folder(state: &Rc<RefCell<AppState>>, id: &str) {
             if let Some(thumb) = &e.thumbnail {
                 std::fs::remove_file(thumb).ok();
             }
+            discard_seamless_copy(e);
             super::preview_proxy::remove_for(&e.id);
         }
         library::save_collections(&s.collections).ok();
@@ -5919,12 +6264,25 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
     // that Blur costs GPU while it runs and that the fade is a fade.
     let transition_row = adw::ComboRow::new();
     transition_row.set_title(t!("Transition"));
-    transition_row.set_model(Some(&gtk4::StringList::new(&table_labels(
-        &TRANSITIONS_SHOWN,
-    ))));
-    transition_row.set_selected(transition_index(Transition::default()));
-    transition_row.set_subtitle(transition_hint(Transition::default()));
+    set_table_row(&transition_row, &WALLPAPER_TRANSITIONS_SHOWN, None);
+    transition_row.set_subtitle(wallpaper_transition_hint(None));
     prefs.add(&transition_row);
+
+    // Smooth loop (issue #10): an opt-in dip to black at the loop point, for a
+    // video that doesn't loop seamlessly. Shown for videos only; see the load
+    // path below.
+    // An ActionRow with a switch, as the Muted row below does: SwitchRow needs
+    // libadwaita 1.4, and the package floor is 1.1.
+    let smooth_row = adw::ActionRow::new();
+    smooth_row.set_title(t!("Smooth loop"));
+    smooth_row.set_subtitle(t!(
+        "Fades through black at the loop point, for videos that don't loop seamlessly"
+    ));
+    let smooth_sw = gtk4::Switch::new();
+    smooth_sw.set_valign(gtk4::Align::Center);
+    smooth_row.add_suffix(&smooth_sw);
+    smooth_row.set_activatable_widget(Some(&smooth_sw));
+    prefs.add(&smooth_row);
 
     let mute_row = adw::ActionRow::new();
     mute_row.set_title(t!("Muted"));
@@ -6014,6 +6372,7 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
         let vol_ref = vol_scale.clone();
         let interval_ref = interval_row.clone();
         let transition_ref = transition_row.clone();
+        let smooth_ref = smooth_sw.clone();
         let power_ref = power_row.clone();
         set_btn.connect_clicked(move |_| {
             let crop = crop_ref.crop();
@@ -6023,7 +6382,8 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
                 _ => Fit::Cover,
             };
             let interval = interval_secs(interval_ref.selected());
-            let transition = transition_from_index(transition_ref.selected());
+            let transition = wallpaper_transition_from_index(transition_ref.selected());
+            let smooth_loop = smooth_ref.is_active();
             let power_saving = power_edit_from_index(power_ref.selected());
             // Refuse before the draft is committed: a slideshow with no image
             // would be saved, marked in use, and then show nothing (issue #36).
@@ -6060,7 +6420,7 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
                     (None, None) => return,
                 };
                 if let Some(e) = s.entries.get_mut(idx) {
-                    e.transition = Some(transition);
+                    e.transition = transition;
                     if e.kind == Kind::Slideshow {
                         e.interval_s = Some(interval);
                     } else {
@@ -6068,6 +6428,7 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
                         // rebuilds from the entry) keeps what was chosen here.
                         e.mute = Some(mute_ref.is_active());
                         e.volume = Some(vol_ref.value() as u8);
+                        e.smooth_loop = smooth_loop;
                         // Regenerating is an ffmpeg process; only pay for it when
                         // the rotation actually moved, not on every Set.
                         let new_rotation = crop_ref.rotation();
@@ -6106,6 +6467,7 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
                     power_saving,
                     transition,
                     interval_s: interval,
+                    smooth_loop,
                 };
                 let name = s
                     .entries
@@ -6187,6 +6549,8 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
         let vol_ref = vol_scale.clone();
         let interval_ref = interval_row.clone();
         let transition_ref = transition_row.clone();
+        let smooth_row_ref = smooth_row.clone();
+        let smooth_sw_ref = smooth_sw.clone();
         let mute_row_ref = mute_row.clone();
         let vol_row_ref = vol_row.clone();
         let power_row_ref = power_row.clone();
@@ -6265,6 +6629,8 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
                 );
                 let is_slideshow = entry.kind == Kind::Slideshow;
                 interval_ref.set_visible(is_slideshow);
+                smooth_row_ref.set_visible(entry.kind == Kind::Video);
+                smooth_sw_ref.set_active(entry.smooth_loop);
                 // The effect applies to any wallpaper coming up, so the picker
                 // is shown for every kind. Only the looping *demo* needs two
                 // stills, so it stays with slideshows and the crop tool keeps
@@ -6272,14 +6638,13 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
                 crop_frame_ref.set_visible(!is_slideshow);
                 edit_actions_ref.set_visible(!is_slideshow);
                 tp_frame_ref.set_visible(is_slideshow);
-                // Fall back to the wallpaper-level value for an entry saved
-                // before entries carried one of their own.
-                let stored = entry.transition.unwrap_or(st.config.wallpaper.transition);
-                transition_ref.set_selected(transition_index(stored));
+                // `None` is "Default": the row follows the global transition.
+                transition_ref.set_selected(wallpaper_transition_index(entry.transition));
                 // Follow the combo (never the raw entry) so a transition the
                 // picker no longer lists can't reach the subtitle or preview.
-                let shown = transition_from_index(transition_ref.selected());
-                transition_ref.set_subtitle(transition_hint(shown));
+                let picked = wallpaper_transition_from_index(transition_ref.selected());
+                transition_ref.set_subtitle(wallpaper_transition_hint(picked));
+                let shown = picked.unwrap_or(st.config.transition.unwrap_or_default());
                 if is_slideshow {
                     interval_ref.set_selected(interval_index(entry.interval_s.unwrap_or(30)));
                     let (a, b) = slideshow_preview_images(entry);
@@ -6320,10 +6685,12 @@ fn build_editor_view(state: Rc<RefCell<AppState>>, stack: &gtk4::Stack) -> gtk4:
     // it does — including which one costs GPU — without making them apply it.
     {
         let tp = transition_preview.clone();
+        let state_t = state.clone();
         transition_row.connect_selected_notify(move |row| {
-            let chosen = transition_from_index(row.selected());
-            row.set_subtitle(transition_hint(chosen));
-            tp.set_transition(chosen);
+            let picked = wallpaper_transition_from_index(row.selected());
+            row.set_subtitle(wallpaper_transition_hint(picked));
+            let global = state_t.borrow().config.transition.unwrap_or_default();
+            tp.set_transition(picked.unwrap_or(global));
         });
     }
 
@@ -6356,7 +6723,10 @@ fn show_advanced_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSt
     let dialog = adw::PreferencesWindow::new();
     dialog.set_transient_for(Some(window));
     dialog.set_modal(true);
-    dialog.set_resizable(false);
+    // Deepin/KWin stretches the window on outside clicks (#100); keep it fixed
+    // there only. Elsewhere it must stay resizable or tiling WMs cut content off.
+    dialog.set_resizable(!crate::capability::is_deepin_dde());
+    dialog.set_default_size(640, 720);
     dialog.add_css_class("tight-shadow");
     dialog.set_title(Some(t!("Advanced")));
 
@@ -6416,11 +6786,12 @@ fn show_advanced_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSt
     let transition_group = adw::PreferencesGroup::new();
     let default_transition_row = adw::ComboRow::new();
     default_transition_row.set_title(t!("Default transition"));
-    default_transition_row.set_model(Some(&gtk4::StringList::new(&table_labels(
-        &TRANSITIONS_SHOWN,
-    ))));
     let stored = state.borrow().config.transition.unwrap_or_default();
-    default_transition_row.set_selected(transition_index(stored));
+    set_table_row(
+        &default_transition_row,
+        &TRANSITIONS_SHOWN,
+        folded_transition(stored),
+    );
     default_transition_row.set_subtitle(transition_hint(stored));
     {
         let state = state.clone();
@@ -6436,6 +6807,8 @@ fn show_advanced_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSt
     page.add(&transition_group);
 
     add_schedule_group(&page, state.clone());
+    add_workspace_group(&page, state.clone());
+    add_auto_cycle_group(&page, state.clone());
     add_widget_appearance_group(&page, state.clone());
     add_lyrics_group(&page, state.clone());
     add_clock_group(&page, state.clone());
@@ -6445,6 +6818,374 @@ fn show_advanced_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSt
     add_disc_group(&page, state);
     dialog.add(&page);
     dialog.present();
+}
+
+/// "Wallpaper per workspace" preferences group (issue #124). One row per
+/// numbered virtual desktop; "Choose…" picks a library entry for it. Only
+/// X11, sway and Hyprland switch by workspace; elsewhere the rows are inert.
+fn add_workspace_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>) {
+    const DEFAULT_ROWS: usize = 4;
+    const MAX_ROWS: usize = 10;
+
+    let group = adw::PreferencesGroup::new();
+    group.set_title(t!("Wallpaper per workspace"));
+    group.set_description(Some(t!("X11 desktops, sway and Hyprland")));
+
+    // The same library filter the day/night schedule uses.
+    let candidates: Rc<Vec<(usize, String)>> = Rc::new(
+        state
+            .borrow()
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !e.broken && matches!(e.kind, Kind::Video | Kind::Image))
+            .map(|(i, e)| (i, e.name.clone()))
+            .collect(),
+    );
+
+    // Show at least DEFAULT_ROWS, and every configured number up to MAX_ROWS.
+    let highest = state
+        .borrow()
+        .config
+        .workspaces
+        .keys()
+        .filter_map(|k| k.parse::<usize>().ok())
+        .max()
+        .unwrap_or(0);
+    let shown = Rc::new(std::cell::Cell::new(highest.clamp(DEFAULT_ROWS, MAX_ROWS)));
+    for n in 1..=shown.get() {
+        add_workspace_row(&group, &state, &candidates, n);
+    }
+
+    let add_btn = gtk4::Button::from_icon_name("list-add-symbolic");
+    add_btn.add_css_class("flat");
+    add_btn.set_tooltip_text(Some(t!("Add a workspace")));
+    add_btn.set_sensitive(shown.get() < MAX_ROWS);
+    {
+        let group = group.clone();
+        let state = state.clone();
+        let candidates = candidates.clone();
+        let shown = shown.clone();
+        let btn = add_btn.clone();
+        add_btn.connect_clicked(move |_| {
+            let n = shown.get() + 1;
+            add_workspace_row(&group, &state, &candidates, n);
+            shown.set(n);
+            btn.set_sensitive(n < MAX_ROWS);
+        });
+    }
+    group.set_header_suffix(Some(&add_btn));
+    page.add(&group);
+}
+
+/// One "Workspace n" row: the wallpaper set for that desktop, "Choose…" to
+/// pick another library entry, and a clear button to drop it.
+fn add_workspace_row(
+    group: &adw::PreferencesGroup,
+    state: &Rc<RefCell<AppState>>,
+    candidates: &Rc<Vec<(usize, String)>>,
+    n: usize,
+) {
+    let key = n.to_string();
+    let row = adw::ActionRow::new();
+    row.set_title(&tf!("Workspace {n}", "n" => key.clone()));
+    let current = state.borrow().config.workspaces.get(&key).and_then(|w| {
+        w.effective_path()?
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+    });
+    row.set_subtitle(current.as_deref().unwrap_or(""));
+
+    let list = gtk4::ListBox::new();
+    list.set_selection_mode(gtk4::SelectionMode::None);
+    list.add_css_class("boxed-list");
+    if candidates.is_empty() {
+        list.append(&gtk4::Label::new(Some(t!(
+            "No videos or images in your library yet"
+        ))));
+    }
+    for (_, name) in candidates.iter() {
+        let r = adw::ActionRow::new();
+        r.set_title(name);
+        list.append(&r);
+    }
+    let scroller = gtk4::ScrolledWindow::new();
+    scroller.set_child(Some(&list));
+    scroller.set_min_content_width(260);
+    scroller.set_max_content_height(320);
+    scroller.set_propagate_natural_height(true);
+    let pop = gtk4::Popover::new();
+    pop.set_child(Some(&scroller));
+
+    let choose = gtk4::Button::with_label(t!("Choose…"));
+    choose.set_valign(gtk4::Align::Center);
+    pop.set_parent(&choose);
+    {
+        let pop = pop.clone();
+        choose.connect_clicked(move |_| pop.popup());
+    }
+    {
+        let state = state.clone();
+        let key = key.clone();
+        let pop = pop.clone();
+        let row = row.clone();
+        let candidates = candidates.clone();
+        list.connect_row_activated(move |_, lrow| {
+            let Some(&(entry_idx, _)) = candidates.get(lrow.index() as usize) else {
+                return;
+            };
+            let (name, config) = {
+                let mut s = state.borrow_mut();
+                let Some(entry) = s.entries.get_mut(entry_idx) else {
+                    return;
+                };
+                entry.touch();
+                let wallpaper = entry.to_wallpaper();
+                let name = entry.name.clone();
+                s.config.workspaces.insert(key.clone(), wallpaper);
+                s.config.enabled = true;
+                save_entries(&s.entries).ok();
+                s.config.save().ok();
+                (name, s.config.clone())
+            };
+            row.set_subtitle(&name);
+            pop.popdown();
+            // The daemon reloads config and switches on its next desktop poll.
+            daemon_ctl::apply_async(&config, |_| {});
+        });
+    }
+
+    let clear = gtk4::Button::from_icon_name("edit-clear-symbolic");
+    clear.add_css_class("flat");
+    clear.set_valign(gtk4::Align::Center);
+    clear.set_tooltip_text(Some(t!("Remove this workspace's wallpaper")));
+    {
+        let state = state.clone();
+        let key = key.clone();
+        let row = row.clone();
+        clear.connect_clicked(move |_| {
+            let config = {
+                let mut s = state.borrow_mut();
+                if s.config.workspaces.remove(&key).is_none() {
+                    return;
+                }
+                s.config.save().ok();
+                s.config.clone()
+            };
+            row.set_subtitle("");
+            daemon_ctl::apply_async(&config, |_| {});
+        });
+    }
+
+    row.add_suffix(&clear);
+    row.add_suffix(&choose);
+    group.add(&row);
+}
+
+/// "Change every" presets, in minutes. A saved interval that is not one of
+/// these is still listed (see `add_auto_cycle_group`), so opening the dialog
+/// never rewrites it.
+const CYCLE_PRESET_MINUTES: [u32; 8] = [1, 10, 30, 60, 120, 240, 360, 1440];
+
+fn cycle_interval_label(minutes: u32) -> String {
+    match minutes {
+        1 => t!("1 minute").to_string(),
+        10 => t!("10 minutes").to_string(),
+        30 => t!("30 minutes").to_string(),
+        60 => t!("1 hour").to_string(),
+        120 => t!("2 hours").to_string(),
+        240 => t!("4 hours").to_string(),
+        360 => t!("6 hours").to_string(),
+        1440 => t!("1 day").to_string(),
+        n => tf!("{count} minutes", "count" => n.to_string()),
+    }
+}
+
+/// The auto-cycle source a collection maps to. A linked folder cycles its
+/// files straight from disk: `Collection` only searches imported entries.
+fn cycle_source_for(c: &library::Collection) -> CycleSource {
+    match &c.link {
+        Some(link) => CycleSource::Folder(link.path.clone()),
+        None => CycleSource::Collection(c.id.clone()),
+    }
+}
+
+/// A "Wallpapers from" row: the pool a cycle or a day/night slot draws from.
+/// `leading` adds a first entry, `None` ("no pool"). Returns the row and, per
+/// row position, the source it stands for.
+fn source_row(
+    collections: &[library::Collection],
+    current: Option<&CycleSource>,
+    leading: Option<String>,
+) -> (adw::ComboRow, Vec<Option<CycleSource>>) {
+    let mut sources: Vec<Option<CycleSource>> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    if let Some(label) = leading {
+        sources.push(None);
+        names.push(label);
+    }
+    sources.push(Some(CycleSource::Library));
+    names.push(t!("Whole library").to_string());
+    for c in collections {
+        sources.push(Some(cycle_source_for(c)));
+        names.push(c.name.clone());
+    }
+    // A saved source that matches nothing (a deleted collection, a folder no
+    // longer linked) keeps its own entry, so the row never claims "Whole
+    // library" for it.
+    let selected = match current {
+        Some(cur) => match sources.iter().position(|s| s.as_ref() == Some(cur)) {
+            Some(i) => i,
+            None => {
+                names.push(match cur {
+                    CycleSource::Folder(p) => p.display().to_string(),
+                    _ => t!("Unavailable collection").to_string(),
+                });
+                sources.push(Some(cur.clone()));
+                sources.len() - 1
+            }
+        },
+        // No current pool: the leading "no pool" entry, when there is one.
+        None => 0,
+    };
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let row = adw::ComboRow::new();
+    row.set_title(t!("Wallpapers from"));
+    row.set_model(Some(&gtk4::StringList::new(&name_refs)));
+    row.set_selected(selected as u32);
+    (row, sources)
+}
+
+/// The fixed wallpaper a Day/Night row stands for. Row 0 is the leading "None"
+/// entry (a folder-only slot); any other row is its `candidate`, or the stored
+/// wallpaper when the row points at nothing (one that left the library).
+fn fixed_from_row(
+    selected: u32,
+    candidate: Option<crate::config::Wallpaper>,
+    stored: Option<crate::config::Wallpaper>,
+) -> Option<crate::config::Wallpaper> {
+    match selected {
+        0 => None,
+        _ => candidate.or(stored),
+    }
+}
+
+/// A Day/Night slot needs a fixed wallpaper, a pool, or both.
+fn slot_usable(fixed: &Option<crate::config::Wallpaper>, pool: &Option<CycleSource>) -> bool {
+    fixed.is_some() || pool.is_some()
+}
+
+/// The source a "Wallpapers from" row currently stands for (None = no pool).
+fn selected_source(row: &adw::ComboRow, sources: &[Option<CycleSource>]) -> Option<CycleSource> {
+    sources.get(row.selected() as usize).cloned().flatten()
+}
+
+/// Short name for a pool, as the "Next switch" hint shows it.
+fn source_label(src: &CycleSource, collections: &[library::Collection]) -> String {
+    match src {
+        CycleSource::Library => t!("Whole library").to_string(),
+        CycleSource::Collection(id) => collections
+            .iter()
+            .find(|c| &c.id == id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| t!("Unavailable collection").to_string()),
+        CycleSource::Folder(p) => p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.display().to_string()),
+    }
+}
+
+/// A preferences row with a title and a switch at the end.
+fn toggle_row(title: &str, active: bool, on_toggle: impl Fn(bool) + 'static) -> adw::ActionRow {
+    let row = adw::ActionRow::new();
+    row.set_title(title);
+    let sw = gtk4::Switch::new();
+    sw.set_active(active);
+    sw.set_valign(gtk4::Align::Center);
+    sw.connect_active_notify(move |sw| on_toggle(sw.is_active()));
+    row.add_suffix(&sw);
+    row.set_activatable_widget(Some(&sw));
+    row
+}
+
+/// "Change wallpaper automatically" in Advanced: the on/off switch (shared
+/// with the Behavior menu), the interval, shuffle, and which pool to draw from.
+/// Every change only saves; the daemon picks it up within a couple of seconds.
+fn add_auto_cycle_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>) {
+    let group = adw::PreferencesGroup::new();
+    group.set_title(t!("Change wallpaper automatically"));
+
+    let (cycle, mut collections) = {
+        let s = state.borrow();
+        (s.config.auto_cycle.clone(), s.collections.clone())
+    };
+    collections.sort_by_key(|c| c.position);
+
+    // `adw::SwitchRow` needs libadwaita 1.4; this app targets 1.1, so these
+    // are plain action rows with a switch suffix.
+    group.add(&toggle_row(t!("Enabled"), cycle.enabled, {
+        let state = state.clone();
+        move |on| {
+            let mut s = state.borrow_mut();
+            s.config.auto_cycle.enabled = on;
+            s.config.save().ok();
+        }
+    }));
+
+    let mut minutes = CYCLE_PRESET_MINUTES.to_vec();
+    if !minutes.contains(&cycle.interval_min) {
+        minutes.push(cycle.interval_min);
+        minutes.sort_unstable();
+    }
+    let labels: Vec<String> = minutes.iter().map(|&m| cycle_interval_label(m)).collect();
+    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let every = adw::ComboRow::new();
+    every.set_title(t!("Change every"));
+    every.set_model(Some(&gtk4::StringList::new(&label_refs)));
+    every.set_selected(
+        minutes
+            .iter()
+            .position(|&m| m == cycle.interval_min)
+            .unwrap_or(0) as u32,
+    );
+    {
+        let state = state.clone();
+        every.connect_selected_notify(move |row| {
+            let Some(&m) = minutes.get(row.selected() as usize) else {
+                return;
+            };
+            let mut s = state.borrow_mut();
+            s.config.auto_cycle.interval_min = m;
+            s.config.save().ok();
+        });
+    }
+    group.add(&every);
+
+    group.add(&toggle_row(t!("Shuffle"), cycle.shuffle, {
+        let state = state.clone();
+        move |on| {
+            let mut s = state.borrow_mut();
+            s.config.auto_cycle.shuffle = on;
+            s.config.save().ok();
+        }
+    }));
+
+    let (source, sources) = source_row(&collections, Some(&cycle.source), None);
+    {
+        let state = state.clone();
+        source.connect_selected_notify(move |row| {
+            let Some(Some(src)) = sources.get(row.selected() as usize) else {
+                return;
+            };
+            let mut s = state.borrow_mut();
+            s.config.auto_cycle.source = src.clone();
+            s.config.save().ok();
+        });
+    }
+    group.add(&source);
+
+    page.add(&group);
 }
 
 /// "Day & night wallpaper" preferences group (ROADMAP 3.3 GUI). v1 exposes
@@ -6465,7 +7206,9 @@ fn add_schedule_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>)
         .filter(|(_, e)| !e.broken && matches!(e.kind, Kind::Video | Kind::Image))
         .map(|(i, e)| (i, e.name.clone()))
         .collect();
-    let names: Vec<&str> = candidates.iter().map(|(_, n)| n.as_str()).collect();
+    // The fixed rows lead with "None": a slot may be a folder only (#130).
+    let mut names: Vec<&str> = vec![t!("None")];
+    names.extend(candidates.iter().map(|(_, n)| n.as_str()));
 
     let enable = adw::ComboRow::new();
     enable.set_title(t!("Schedule"));
@@ -6480,6 +7223,31 @@ fn add_schedule_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>)
     let night_row = adw::ComboRow::new();
     night_row.set_title(t!("Night wallpaper"));
     night_row.set_model(Some(&gtk4::StringList::new(&names)));
+
+    // Optional pools (#130): while a slot is active, a random file from its
+    // source plays instead of the wallpaper above. The first entry means none.
+    let (collections, stored_pools) = {
+        let s = state.borrow();
+        let mut c = s.collections.clone();
+        c.sort_by_key(|c| c.position);
+        let stored = s
+            .config
+            .schedule
+            .as_ref()
+            .map(|sch| (sch.day_source.clone(), sch.night_source.clone()))
+            .unwrap_or_default();
+        (c, stored)
+    };
+    let (day_pool_row, day_sources) = source_row(
+        &collections,
+        stored_pools.0.as_ref(),
+        Some(t!("Use the wallpaper above").to_string()),
+    );
+    let (night_pool_row, night_sources) = source_row(
+        &collections,
+        stored_pools.1.as_ref(),
+        Some(t!("Use the wallpaper above").to_string()),
+    );
 
     let time_entry = |placeholder: &str| {
         let e = gtk4::Entry::new();
@@ -6521,9 +7289,12 @@ fn add_schedule_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>)
                 (&day_row, sch.day.as_ref()),
                 (&night_row, sch.night.as_ref()),
             ] {
-                match find(w) {
-                    Some(i) => row.set_selected(i),
-                    None => {
+                match (w, find(w)) {
+                    // A folder-only slot: nothing fixed, so the "None" entry.
+                    (None, _) => row.set_selected(0),
+                    // +1 for the leading "None" entry.
+                    (Some(_), Some(i)) => row.set_selected(i + 1),
+                    (Some(_), None) => {
                         row.set_selected(gtk4::INVALID_LIST_POSITION);
                         row.set_subtitle(t!("No longer in your library — pick another wallpaper"));
                     }
@@ -6571,6 +7342,10 @@ fn add_schedule_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>)
         let candidates = candidates.clone();
         let service_row = service_row.clone();
         let refresh_hint = refresh_hint.clone();
+        let day_pool_row = day_pool_row.clone();
+        let night_pool_row = night_pool_row.clone();
+        let day_sources = day_sources.clone();
+        let night_sources = night_sources.clone();
         move || {
             let on = enable.selected() == 1;
             // A fresh pick replaces the "no longer in your library" note.
@@ -6608,26 +7383,31 @@ fn add_schedule_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>)
                     }
                     // An unselected combo (stored wallpaper left the library)
                     // keeps what is stored rather than being overwritten.
-                    let pick = |row: &adw::ComboRow,
-                                stored: Option<&crate::config::Wallpaper>|
+                    let fixed = |row: &adw::ComboRow,
+                                 stored: Option<&crate::config::Wallpaper>|
                      -> Option<crate::config::Wallpaper> {
-                        candidates
-                            .get(row.selected() as usize)
+                        let sel = row.selected();
+                        let candidate = (sel != 0 && sel != gtk4::INVALID_LIST_POSITION)
+                            .then(|| candidates.get(sel as usize - 1))
+                            .flatten()
                             .and_then(|(i, _)| s.entries.get(*i))
-                            .map(|e| e.to_wallpaper())
-                            .or_else(|| stored.cloned())
+                            .map(|e| e.to_wallpaper());
+                        fixed_from_row(sel, candidate, stored.cloned())
                     };
                     let old = s.config.schedule.as_ref();
-                    let (Some(day), Some(night)) = (
-                        pick(&day_row, old.and_then(|o| o.day.as_ref())),
-                        pick(&night_row, old.and_then(|o| o.night.as_ref())),
-                    ) else {
-                        return;
-                    };
+                    let day = fixed(&day_row, old.and_then(|o| o.day.as_ref()));
+                    let night = fixed(&night_row, old.and_then(|o| o.night.as_ref()));
+                    let day_source = selected_source(&day_pool_row, &day_sources);
+                    let night_source = selected_source(&night_pool_row, &night_sources);
+                    if !slot_usable(&day, &day_source) || !slot_usable(&night, &night_source) {
+                        return; // a slot needs a wallpaper, a pool, or both
+                    }
                     s.config.schedule = Some(crate::config::Schedule {
                         mode: crate::config::ScheduleMode::Daynight,
-                        day: Some(day),
-                        night: Some(night),
+                        day,
+                        night,
+                        day_source,
+                        night_source,
                         day_start: dt,
                         night_start: nt,
                         lat: None,
@@ -6675,6 +7455,10 @@ fn add_schedule_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>)
     let w = write.clone();
     night_row.connect_selected_notify(move |_| w());
     let w = write.clone();
+    day_pool_row.connect_selected_notify(move |_| w());
+    let w = write.clone();
+    night_pool_row.connect_selected_notify(move |_| w());
+    let w = write.clone();
     day_time.connect_changed(move |_| w());
     let w = write;
     night_time.connect_changed(move |_| w());
@@ -6682,7 +7466,9 @@ fn add_schedule_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>)
     group.add(&service_row.row);
     group.add(&enable);
     group.add(&day_row);
+    group.add(&day_pool_row);
     group.add(&night_row);
+    group.add(&night_pool_row);
     group.add(&day_time_row);
     group.add(&night_time_row);
     page.add(&group);
@@ -6709,20 +7495,27 @@ fn next_switch_subtitle(state: &Rc<RefCell<AppState>>, candidates: &[(usize, Str
     };
     let now = chrono::Local::now();
     let off = now.offset().fix().local_minus_utc() / 60;
-    let Some((at, w)) = crate::schedule::next_switch(sch, now.naive_local(), off) else {
+    let Some((at, act)) = crate::schedule::next_switch(sch, now.naive_local(), off) else {
         return String::new();
     };
-    let name = candidates
-        .iter()
-        .find(|(i, _)| s.entries[*i].path.as_deref() == w.path.as_deref())
-        .map(|(_, n)| n.clone())
-        .or_else(|| {
-            w.path
-                .as_ref()
-                .and_then(|p| p.file_stem())
-                .map(|n| n.to_string_lossy().into_owned())
-        })
-        .unwrap_or_default();
+    let name = match (act.source, act.fixed) {
+        (Some(src), _) => {
+            let label = source_label(src, &s.collections);
+            tf!("Random from {name}", "name" => label.as_str())
+        }
+        (None, Some(w)) => candidates
+            .iter()
+            .find(|(i, _)| s.entries[*i].path.as_deref() == w.path.as_deref())
+            .map(|(_, n)| n.clone())
+            .or_else(|| {
+                w.path
+                    .as_ref()
+                    .and_then(|p| p.file_stem())
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default(),
+        (None, None) => return String::new(),
+    };
     crate::schedule::next_switch_hint(at, &name)
 }
 
@@ -6823,8 +7616,25 @@ fn sync_wallpaper_to_schedule(cfg: &mut Config) {
     };
     let now = chrono::Local::now();
     let off = now.offset().fix().local_minus_utc() / 60;
-    if let Some(w) = crate::schedule::desired(sch, now.naive_local(), off) {
-        cfg.wallpaper = w.clone();
+    let Some(act) = crate::schedule::active(sch, now.naive_local(), off) else {
+        return;
+    };
+    // A pool slot plays a random file from its source: draw one now so the
+    // change shows at once. The daemon's own pick takes over from its next tick.
+    let w = match act.source {
+        // Keep the current wallpaper when it already belongs to the pool: this
+        // runs on every valid time-field keystroke and must not re-roll.
+        Some(src) => {
+            let pool = crate::cycle::slot_pool(src);
+            let current = pool.iter().find(|p| p.same_media(&cfg.wallpaper)).cloned();
+            current
+                .or_else(|| crate::cycle::random_from(src))
+                .or_else(|| act.fixed.cloned())
+        }
+        None => act.fixed.cloned(),
+    };
+    if let Some(w) = w {
+        cfg.wallpaper = w;
         // Every caller applies this right away, which replaces what the status
         // cache names: see `status::forget_playing_path`.
         status::forget_playing_path();
@@ -7019,7 +7829,7 @@ type SelfRebuild = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 /// Position of `value` in a label table. The tables above cover every variant,
 /// so the fallback is unreachable; it exists so adding a variant degrades to
 /// "first entry selected" instead of a panic in a settings dialog.
-fn table_index<T: Copy + PartialEq>(table: &[(T, &str)], value: T) -> u32 {
+pub(crate) fn table_index<T: Copy + PartialEq>(table: &[(T, &str)], value: T) -> u32 {
     table.iter().position(|(v, _)| *v == value).unwrap_or(0) as u32
 }
 
@@ -7029,8 +7839,15 @@ fn table_index<T: Copy + PartialEq>(table: &[(T, &str)], value: T) -> u32 {
 /// tables are `const` data and the catalog is resolved at runtime — a `t!()`
 /// inside a `const` would not compile. Every caller feeds the result straight
 /// into a dropdown, so this is the single choke point for all of them.
-fn table_labels<T>(table: &[(T, &'static str)]) -> Vec<&'static str> {
+pub(crate) fn table_labels<T>(table: &[(T, &'static str)]) -> Vec<&'static str> {
     table.iter().map(|(_, label)| t!(*label)).collect()
+}
+
+/// Fill a combo row from a label table and park it on `cur`. The two calls
+/// always go together; see [`table_labels`] and [`table_index`].
+fn set_table_row<T: Copy + PartialEq>(row: &adw::ComboRow, table: &[(T, &'static str)], cur: T) {
+    row.set_model(Some(&gtk4::StringList::new(&table_labels(table))));
+    row.set_selected(table_index(table, cur));
 }
 
 /// The lyric settings currently in force — the defaults when `config.widgets`
@@ -7265,8 +8082,7 @@ fn add_widget_appearance_group(page: &adw::PreferencesPage, state: Rc<RefCell<Ap
     theme_row.set_subtitle(t!(
         "Dark cards suit most wallpapers. Choose Light if yours are consistently bright."
     ));
-    theme_row.set_model(Some(&gtk4::StringList::new(&table_labels(&WIDGET_THEMES))));
-    theme_row.set_selected(table_index(&WIDGET_THEMES, widget_theme(&state)));
+    set_table_row(&theme_row, &WIDGET_THEMES, widget_theme(&state));
     {
         let state = state.clone();
         theme_row.connect_selected_notify(move |row| {
@@ -7313,14 +8129,12 @@ fn add_lyrics_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>) {
     style_row.set_subtitle(t!(
         "Minimal is one quiet line; Subtitle outlines the text for busy video"
     ));
-    style_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_STYLES))));
-    style_row.set_selected(table_index(&LYRIC_STYLES, cur.style));
+    set_table_row(&style_row, &LYRIC_STYLES, cur.style);
 
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the line sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let size_row = lyric_spin_row(
         &state,
@@ -7723,18 +8537,14 @@ fn add_clock_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>) {
     theme_row.set_subtitle(t!(
         "NOS draws the day as a ring of dots; Lock screen sets a large time under the date"
     ));
-    theme_row.set_model(Some(&gtk4::StringList::new(&table_labels(
-        &CLOCK_THEMES_SHOWN,
-    ))));
-    theme_row.set_selected(table_index(&CLOCK_THEMES_SHOWN, cur.theme));
+    set_table_row(&theme_row, &CLOCK_THEMES_SHOWN, cur.theme);
 
     // The same nine anchors, with the same names, as the lyric overlay: one
     // placement vocabulary for every widget.
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the clock sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let size_row = clock_spin_row(
         &state,
@@ -7991,8 +8801,7 @@ fn add_world_clock_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the clock sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let size_row = widget_spin_row(
         t!("Text size"),
@@ -8345,15 +9154,13 @@ fn add_visualizer_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>
     style_row.set_subtitle(t!(
         "Bars is the classic spectrum; Ring lays the same bars out in a circle"
     ));
-    style_row.set_model(Some(&gtk4::StringList::new(&table_labels(&VISUAL_STYLES))));
-    style_row.set_selected(table_index(&VISUAL_STYLES, cur.style));
+    set_table_row(&style_row, &VISUAL_STYLES, cur.style);
 
     // The same nine anchors, with the same names, as every other widget.
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the visualiser sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let width_row = visualizer_spin_row(
         &state,
@@ -8413,10 +9220,7 @@ fn add_visualizer_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>
          Blending steps the colour along the bars — the wave style is a single \
          shape and always draws in one colour.",
     );
-    gradient_row.set_model(Some(&gtk4::StringList::new(&table_labels(
-        &VISUAL_GRADIENTS,
-    ))));
-    gradient_row.set_selected(table_index(&VISUAL_GRADIENTS, cur.gradient));
+    set_table_row(&gradient_row, &VISUAL_GRADIENTS, cur.gradient);
 
     let (colour_row, _) = {
         let state = state.clone();
@@ -8597,7 +9401,7 @@ fn show_audio_consent_dialog(
             .as_ref(),
     );
     dialog.set_modal(true);
-    dialog.set_resizable(false);
+    dialog.set_resizable(!crate::capability::is_deepin_dde());
     dialog.set_title(Some(t!("Let the visualiser listen?")));
     dialog.set_default_size(460, -1);
     let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -8829,8 +9633,7 @@ fn add_disc_group(page: &adw::PreferencesPage, state: Rc<RefCell<AppState>>) {
     let anchor_row = adw::ComboRow::new();
     anchor_row.set_title(t!("Position"));
     anchor_row.set_subtitle(t!("Where the record sits on the screen"));
-    anchor_row.set_model(Some(&gtk4::StringList::new(&table_labels(&LYRIC_ANCHORS))));
-    anchor_row.set_selected(table_index(&LYRIC_ANCHORS, cur.anchor));
+    set_table_row(&anchor_row, &LYRIC_ANCHORS, cur.anchor);
 
     let size_row = disc_spin_row(
         &state,
@@ -9086,12 +9889,17 @@ fn show_about_dialog(window: &adw::ApplicationWindow) {
     desc.set_justify(gtk4::Justification::Center);
     inner.append(&desc);
 
+    let links = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    links.set_margin_top(4);
+    links.set_halign(gtk4::Align::Center);
     let link = gtk4::LinkButton::with_label(
         "https://github.com/DibbayajyotiRoy/fresco",
         "github.com/DibbayajyotiRoy/fresco",
     );
-    link.set_margin_top(4);
-    inner.append(&link);
+    links.append(&link);
+    let discord = gtk4::LinkButton::with_label(crate::DISCORD_URL, t!("Discord community"));
+    links.append(&discord);
+    inner.append(&links);
 
     content.append(&inner);
     dialog.present();
@@ -9407,7 +10215,7 @@ pub(crate) fn glass_dialog(
     dialog.add_css_class("glass");
     dialog.set_transient_for(Some(window));
     dialog.set_modal(true);
-    dialog.set_resizable(false);
+    dialog.set_resizable(!crate::capability::is_deepin_dde());
     dialog.set_title(Some(title));
     dialog.set_default_size(width, height);
 
@@ -9950,11 +10758,18 @@ fn interval_index(secs: u64) -> u32 {
 /// asked people to choose between an effect and the same effect under a name
 /// that lies. `Slide` was dropped from the picker before this change and stays
 /// dropped. Both still play if a config names them; see [`transition_index`].
-const TRANSITIONS_SHOWN: [(Transition, &str); 5] = [
+///
+/// The real dissolve now exists as `Dissolve`: a separate effect built on a
+/// frozen frame of the old wallpaper, so `Crossfade` stays absent.
+const TRANSITIONS_SHOWN: [(Transition, &str); 9] = [
     (Transition::None, "None"),
     (Transition::Fade, "Fade through black"),
     (Transition::KenBurns, "Ken Burns"),
     (Transition::Zoom, "Zoom"),
+    (Transition::Dissolve, "Dissolve"),
+    (Transition::Wipe, "Wipe"),
+    (Transition::Grow, "Grow"),
+    (Transition::Outer, "Shrink"),
     (Transition::Blur, "Blur"),
 ];
 
@@ -9975,7 +10790,49 @@ fn transition_hint(t: Transition) -> &'static str {
         Transition::KenBurns => t!("Drifts and zooms slowly the whole time the wallpaper is up."),
         Transition::Zoom => t!("Punches in on the old wallpaper and settles on the new one."),
         Transition::Blur => t!("Defocuses out and back in. Uses the GPU for as long as it runs."),
+        Transition::Dissolve => t!("Cross-dissolves from the old wallpaper into the new one."),
+        Transition::Wipe => t!("The new wallpaper wipes across the old one."),
+        Transition::Grow => t!("The new wallpaper grows out of a circle in the middle."),
+        Transition::Outer => t!("The old wallpaper shrinks away into the middle."),
     }
+}
+
+/// The per-wallpaper picker's rows. "Default" clears the wallpaper's own
+/// transition so it follows the global one (`Config::effective_transition`).
+/// Every other row writes `Some`, and "None" is an explicit no-effect that
+/// still wins over a global default.
+const WALLPAPER_TRANSITIONS_SHOWN: [(Option<Transition>, &str); 10] = [
+    (None, "Default"),
+    (Some(Transition::None), "None"),
+    (Some(Transition::Fade), "Fade through black"),
+    (Some(Transition::KenBurns), "Ken Burns"),
+    (Some(Transition::Zoom), "Zoom"),
+    (Some(Transition::Dissolve), "Dissolve"),
+    (Some(Transition::Wipe), "Wipe"),
+    (Some(Transition::Grow), "Grow"),
+    (Some(Transition::Outer), "Shrink"),
+    (Some(Transition::Blur), "Blur"),
+];
+
+/// Per-wallpaper hint: "Default" says where the effect comes from, anything
+/// else describes the effect itself.
+fn wallpaper_transition_hint(t: Option<Transition>) -> &'static str {
+    match t {
+        None => t!("Uses the default transition from Settings."),
+        Some(t) => transition_hint(t),
+    }
+}
+
+/// Per-wallpaper picker row → the value it writes; `None` is Default.
+fn wallpaper_transition_from_index(index: u32) -> Option<Transition> {
+    WALLPAPER_TRANSITIONS_SHOWN
+        .get(index as usize)
+        .and_then(|(t, _)| *t)
+}
+
+/// Stored per-wallpaper value → its picker row.
+fn wallpaper_transition_index(t: Option<Transition>) -> u32 {
+    table_index(&WALLPAPER_TRANSITIONS_SHOWN, t.map(folded_transition))
 }
 
 /// Picker row → the transition it writes.
@@ -9992,8 +10849,14 @@ fn transition_from_index(index: u32) -> Transition {
 /// write that back the moment anything else on the page changed — a silent
 /// downgrade of a setting the user never touched. Matching on the enum turns
 /// that into a compile error instead.
+#[cfg(test)]
 fn transition_index(t: Transition) -> u32 {
-    let shown = match t {
+    table_index(&TRANSITIONS_SHOWN, folded_transition(t))
+}
+
+/// The effect a stored value is shown as. Shared by both pickers' indexes.
+fn folded_transition(t: Transition) -> Transition {
+    match t {
         Transition::None => Transition::None,
         // Both are the same dip through black; `Config::migrate` rewrites the
         // stored value, and this covers one read before that lands.
@@ -10004,23 +10867,19 @@ fn transition_index(t: Transition) -> u32 {
         Transition::KenBurns => Transition::KenBurns,
         Transition::Zoom => Transition::Zoom,
         Transition::Blur => Transition::Blur,
-    };
-    table_index(&TRANSITIONS_SHOWN, shown)
+        Transition::Dissolve => Transition::Dissolve,
+        Transition::Wipe => Transition::Wipe,
+        Transition::Grow => Transition::Grow,
+        Transition::Outer => Transition::Outer,
+    }
 }
 
 // ─── Feedback prompt + admin notifications (Supabase) ──────────────────────────
 
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// One-time opt-in feedback prompt (after a week of use) + a poll for
 /// admin-pushed notifications. Runs once at startup.
 fn run_startup_checks(window: &adw::ApplicationWindow, state: Rc<RefCell<AppState>>) {
-    let now = unix_now();
+    let now = crate::unix_now();
     {
         let mut s = state.borrow_mut();
         if s.config.first_run_epoch == 0 {
@@ -10041,7 +10900,11 @@ fn run_startup_checks(window: &adw::ApplicationWindow, state: Rc<RefCell<AppStat
         show_feedback_dialog(window, state.clone());
     }
     poll_notifications(window, state.clone());
-    super::updates::check_for_updates(window, state, false);
+    // Skipped when launched with `--update`: that path runs its own forced
+    // check, and a startup check still in flight would make it bail out.
+    if !PENDING_UPDATE.load(std::sync::atomic::Ordering::Relaxed) {
+        super::updates::check_for_updates(window, state, false);
+    }
 }
 
 /// Submit a rating, and — when `allow_reply` — open a support thread so the
@@ -11251,12 +12114,37 @@ fn show_feedback_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSt
 
     content.append(&inner);
 
+    // A written comment with the reply box unticked is usually an accident —
+    // and it leaves a question we can never answer. Hold the first click and
+    // ask; a second click sends exactly as chosen.
+    let needs_nudge = {
+        let nudged = Rc::new(Cell::new(false));
+        let comment = comment.clone();
+        let allow = allow_reply.clone();
+        let note = reply_note.clone();
+        Rc::new(move || {
+            if allow.is_active() || comment.text().trim().is_empty() || nudged.replace(true) {
+                return false;
+            }
+            note.set_text(t!(
+                "Want a reply? Tick the box so the maintainer can answer you here, or press again to send without one."
+            ));
+            note.remove_css_class("dialog-sub");
+            note.add_css_class("warning");
+            true
+        })
+    };
+
     {
         let comment = comment.clone();
         let state = state.clone();
         let d = dialog.clone();
         let allow = allow_reply.clone();
+        let needs_nudge = needs_nudge.clone();
         up.connect_clicked(move |_| {
+            if needs_nudge() {
+                return;
+            }
             submit_feedback_async(1, &comment, allow.is_active(), &state);
             d.close();
         });
@@ -11268,6 +12156,9 @@ fn show_feedback_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSt
         let win = window.clone();
         let allow = allow_reply.clone();
         down.connect_clicked(move |_| {
+            if needs_nudge() {
+                return;
+            }
             let note = comment.text().to_string();
             let replyable = allow.is_active();
             submit_feedback_async(-1, &comment, replyable, &state);
@@ -11533,42 +12424,38 @@ fn show_support_dialog(window: &adw::ApplicationWindow, state: Rc<RefCell<AppSta
         let thread_box = thread_box.clone();
         let scroller = scroller.clone();
         move || {
-            let (tx, rx) = async_channel::bounded(1);
-            std::thread::spawn(move || {
-                let _ = tx.send_blocking(crate::support::poll().unwrap_or_default());
-            });
             let thread_box = thread_box.clone();
             let scroller = scroller.clone();
-            glib::spawn_future_local(async move {
-                let Ok(messages) = rx.recv().await else {
-                    return;
-                };
-                while let Some(child) = thread_box.first_child() {
-                    thread_box.remove(&child);
-                }
-                if messages.is_empty() {
-                    let empty = gtk4::Label::new(Some(t!(
-                        "No messages yet. Whatever you send starts a thread only you and the maintainer can see."
-                    )));
-                    empty.add_css_class("dialog-sub");
-                    empty.set_wrap(true);
-                    empty.set_xalign(0.0);
-                    thread_box.append(&empty);
-                } else {
-                    for m in &messages {
-                        thread_box.append(&bubble(m));
+            super::run_off_main(
+                || crate::support::poll().unwrap_or_default(),
+                move |messages| {
+                    while let Some(child) = thread_box.first_child() {
+                        thread_box.remove(&child);
                     }
-                    // Everything on screen counts as seen, so the launch check
-                    // stops announcing a reply the user has now read.
-                    crate::support::set_seen_count(messages.len());
-                    crate::support::mark_read();
-                }
-                // Pin to the newest message.
-                glib::idle_add_local_once(move || {
-                    let adj = scroller.vadjustment();
-                    adj.set_value(adj.upper() - adj.page_size());
-                });
-            });
+                    if messages.is_empty() {
+                        let empty = gtk4::Label::new(Some(t!(
+                            "No messages yet. Whatever you send starts a thread only you and the maintainer can see."
+                        )));
+                        empty.add_css_class("dialog-sub");
+                        empty.set_wrap(true);
+                        empty.set_xalign(0.0);
+                        thread_box.append(&empty);
+                    } else {
+                        for m in &messages {
+                            thread_box.append(&bubble(m));
+                        }
+                        // Everything on screen counts as seen, so the launch check
+                        // stops announcing a reply the user has now read.
+                        crate::support::set_seen_count(messages.len());
+                        crate::support::mark_read();
+                    }
+                    // Pin to the newest message.
+                    glib::idle_add_local_once(move || {
+                        let adj = scroller.vadjustment();
+                        adj.set_value(adj.upper() - adj.page_size());
+                    });
+                },
+            );
         }
     };
     refresh();
@@ -11626,13 +12513,9 @@ fn check_support_replies(window: &adw::ApplicationWindow, state: Rc<RefCell<AppS
     if !crate::support::has_thread() {
         return;
     }
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let _ = tx.send_blocking(crate::support::unread_replies());
-    });
     let window = window.clone();
-    glib::spawn_future_local(async move {
-        if rx.recv().await.unwrap_or(0) == 0 {
+    super::run_off_main(crate::support::unread_replies, move |unread| {
+        if unread == 0 {
             return;
         }
         show_support_dialog(&window, state);
@@ -11645,26 +12528,22 @@ fn is_release_announcement(title: &str) -> bool {
 }
 
 fn poll_notifications(window: &adw::ApplicationWindow, state: Rc<RefCell<AppState>>) {
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let list = crate::supabase::fetch_notifications().unwrap_or_default();
-        let _ = tx.send_blocking(list);
-    });
     let window = window.clone();
-    glib::spawn_future_local(async move {
-        let Ok(list) = rx.recv().await else {
-            return;
-        };
-        let next = {
-            let s = state.borrow();
-            list.into_iter().find(|n| {
-                !s.config.seen_notifications.contains(&n.id) && !is_release_announcement(&n.title)
-            })
-        };
-        if let Some(n) = next {
-            show_notification(&window, state, n);
-        }
-    });
+    super::run_off_main(
+        || crate::supabase::fetch_notifications().unwrap_or_default(),
+        move |list| {
+            let next = {
+                let s = state.borrow();
+                list.into_iter().find(|n| {
+                    !s.config.seen_notifications.contains(&n.id)
+                        && !is_release_announcement(&n.title)
+                })
+            };
+            if let Some(n) = next {
+                show_notification(&window, state, n);
+            }
+        },
+    );
 }
 
 fn show_notification(
@@ -11945,6 +12824,8 @@ mod tests {
                 night_start: "19:00".into(),
                 lat: None,
                 lon: None,
+                day_source: None,
+                night_source: None,
                 at: vec![],
             }),
             ..Default::default()
@@ -11980,6 +12861,8 @@ mod tests {
                 night_start: "19:00".into(),
                 lat: None,
                 lon: None,
+                day_source: None,
+                night_source: None,
                 at: vec![TimeSlot {
                     time: "00:00".into(),
                     wallpaper: entry(slot).to_wallpaper(),
@@ -12328,7 +13211,7 @@ mod tests {
     /// `match` below keeps this test honest about that as the list grows.
     #[test]
     fn transition_label_table_covers_every_variant() {
-        const ALL: [Transition; 7] = [
+        const ALL: [Transition; 11] = [
             Transition::None,
             Transition::Crossfade,
             Transition::Fade,
@@ -12336,6 +13219,10 @@ mod tests {
             Transition::KenBurns,
             Transition::Zoom,
             Transition::Blur,
+            Transition::Dissolve,
+            Transition::Wipe,
+            Transition::Grow,
+            Transition::Outer,
         ];
 
         // Every offered effect selects its own row, and that row writes it back.
@@ -12358,7 +13245,11 @@ mod tests {
                 | Transition::Slide
                 | Transition::KenBurns
                 | Transition::Zoom
-                | Transition::Blur => {}
+                | Transition::Blur
+                | Transition::Dissolve
+                | Transition::Wipe
+                | Transition::Grow
+                | Transition::Outer => {}
             }
             let row = transition_index(t);
             assert!(
@@ -12386,6 +13277,27 @@ mod tests {
         assert_eq!(
             table_labels(&TRANSITIONS_SHOWN).len(),
             TRANSITIONS_SHOWN.len()
+        );
+    }
+
+    /// The per-wallpaper table's leading row is Default (inherit), and "None"
+    /// is its own row, so an explicit no-effect is not folded into Default.
+    #[test]
+    fn wallpaper_transition_table_keeps_default_and_explicit_none_apart() {
+        assert_eq!(wallpaper_transition_index(None), 0);
+        assert_eq!(wallpaper_transition_from_index(0), None);
+        assert_eq!(wallpaper_transition_index(Some(Transition::None)), 1);
+        assert_eq!(wallpaper_transition_from_index(1), Some(Transition::None));
+        for (i, (t, label)) in WALLPAPER_TRANSITIONS_SHOWN.iter().enumerate() {
+            assert_eq!(wallpaper_transition_index(*t), i as u32, "{label}");
+            assert_eq!(wallpaper_transition_from_index(i as u32), *t, "{label}");
+        }
+        // Folds the same way as the global picker.
+        assert_eq!(wallpaper_transition_index(Some(Transition::Crossfade)), 2);
+        assert_eq!(wallpaper_transition_index(Some(Transition::Slide)), 2);
+        assert_eq!(
+            table_labels(&WALLPAPER_TRANSITIONS_SHOWN).len(),
+            WALLPAPER_TRANSITIONS_SHOWN.len()
         );
     }
 
@@ -13049,5 +13961,83 @@ mod tests {
             Some(nested.join("deep").join("c.png"))
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// #130: the Day/Night rows can make a folder-only slot.
+#[cfg(test)]
+mod folder_slot_tests {
+    use super::*;
+    use crate::config::Wallpaper;
+    use std::path::PathBuf;
+
+    fn wp(path: &str) -> Wallpaper {
+        Wallpaper {
+            kind: Kind::Image,
+            path: Some(PathBuf::from(path)),
+            ..Default::default()
+        }
+    }
+    fn pool() -> CycleSource {
+        CycleSource::Folder(PathBuf::from("/pics"))
+    }
+
+    #[test]
+    fn row_zero_is_no_fixed_wallpaper_even_with_a_stored_one() {
+        assert_eq!(fixed_from_row(0, Some(wp("/a")), Some(wp("/b"))), None);
+    }
+
+    #[test]
+    fn a_row_pointing_at_nothing_keeps_the_stored_wallpaper() {
+        let stored = Some(wp("/b"));
+        assert_eq!(
+            fixed_from_row(gtk4::INVALID_LIST_POSITION, None, stored.clone()),
+            stored
+        );
+    }
+
+    #[test]
+    fn a_selected_candidate_wins_over_the_stored_one() {
+        assert_eq!(
+            fixed_from_row(2, Some(wp("/a")), Some(wp("/b"))),
+            Some(wp("/a"))
+        );
+    }
+
+    #[test]
+    fn a_slot_needs_a_wallpaper_a_pool_or_both() {
+        assert!(!slot_usable(&None, &None));
+        assert!(slot_usable(&None, &Some(pool())), "folder-only is valid");
+        assert!(slot_usable(&Some(wp("/a")), &None));
+        assert!(slot_usable(&Some(wp("/a")), &Some(pool())));
+    }
+
+    /// The schedule the GUI writes for a folder-only night slot is one the
+    /// engine accepts, and the night hours come from the pool.
+    #[test]
+    fn a_folder_only_night_writes_a_schedule_the_engine_accepts() {
+        let night = fixed_from_row(0, None, None);
+        let night_source = Some(pool());
+        assert!(slot_usable(&night, &night_source));
+        let s = crate::config::Schedule {
+            mode: crate::config::ScheduleMode::Daynight,
+            day: Some(wp("/day.png")),
+            night,
+            day_source: None,
+            night_source,
+            day_start: "07:00".into(),
+            night_start: "19:00".into(),
+            lat: None,
+            lon: None,
+            at: vec![],
+        };
+        let at = chrono::NaiveDate::from_ymd_opt(2026, 7, 3)
+            .unwrap()
+            .and_hms_opt(22, 0, 0)
+            .unwrap();
+        let a = crate::schedule::active(&s, at, 0).unwrap();
+        assert_eq!(a.slot, Some(crate::schedule::Slot::Night));
+        assert!(a.fixed.is_none());
+        assert_eq!(a.source.cloned(), Some(pool()));
     }
 }

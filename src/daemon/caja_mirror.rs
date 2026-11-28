@@ -113,9 +113,13 @@
 //! new shape reveals is painted by the server from pixels that are already
 //! there. (Copying straight into the window, as this used to, drew only inside
 //! the *old* shape, and relied on an Expose after the shape grew.)
+//!
+//! Xfce's selection rubber band is painted over the key, so it arrives as a
+//! flat non-key fill. Each window caches its RGB, and [`mask::band_mask`] takes
+//! back any run of one colour longer than an icon, along rows and columns. A
+//! band smaller than an icon in both directions stays visible: that is the limit.
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
@@ -133,10 +137,11 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::{COPY_DEPTH_FROM_PARENT, NONE};
 
+use super::overview;
 use super::x11win;
 
 mod mask;
-mod opacity;
+pub(super) mod opacity;
 mod xfconf;
 #[cfg(test)]
 mod xvfb_harness;
@@ -363,6 +368,14 @@ struct Child {
     /// The mask is derived from these, and they are what lets a small damage
     /// rectangle be refined with the icon around it. Empty for Caja.
     classes: Vec<u8>,
+    /// Xfce only: per pixel of the parent, the RGB last read from Caja's copy
+    /// (three bytes each). The mask is recomputed from all of it, since a
+    /// rubber band is found by a run that can reach past the damage. Empty for
+    /// the others.
+    rgb: Vec<u8>,
+    /// Xfce only: per pixel, the [`mask::band_update`] run flags that go with
+    /// `rgb`. Empty for the others.
+    flags: Vec<u8>,
 }
 
 impl Child {
@@ -469,6 +482,7 @@ fn run(desktop: Desktop, rx: Receiver<Cmd>, ready: &Sender<Result<Window, String
         0,
         &CreateWindowAux::new().override_redirect(1),
     )?;
+    x11win::set_pid_props(&conn, wake)?;
     // Stacking changes arrive as property changes on the root. On Deepin the
     // window manager's frames are watched too: KWin restacks them (which we
     // hear as a configure) before it updates the property.
@@ -1157,6 +1171,16 @@ impl State {
             } else {
                 Vec::new()
             },
+            rgb: if self.desktop == Desktop::Xfce {
+                KEY.repeat(pixels)
+            } else {
+                Vec::new()
+            },
+            flags: if self.desktop == Desktop::Xfce {
+                vec![0; pixels]
+            } else {
+                Vec::new()
+            },
         })
     }
 
@@ -1245,6 +1269,10 @@ impl State {
                     for c in &mut self.children {
                         c.mask.iter_mut().for_each(|m| *m = false);
                         c.classes.iter_mut().for_each(|k| *k = mask::CLASS_KEY);
+                        c.rgb
+                            .chunks_exact_mut(3)
+                            .for_each(|p| p.copy_from_slice(&KEY));
+                        c.flags.iter_mut().for_each(|f| *f = 0);
                         let _ = self.conn.shape_rectangles(
                             shape::SO::SET,
                             shape::SK::BOUNDING,
@@ -1383,7 +1411,8 @@ impl State {
 /// so dropping that would hide the change from every later read. Caja: a pixel
 /// is visible when it is not exactly the key. Deepin: the pixels are classified
 /// and the mask is refined from the cached classes of the whole icon — see
-/// [`mask`].
+/// [`mask`]. Xfce: the RGB is cached and the mask is recomputed for the whole
+/// window, so a rubber band's flat fill is keyed out — see [`mask::band_mask`].
 fn read_part(
     conn: &RustConnection,
     caja: &Caja,
@@ -1399,6 +1428,8 @@ fn read_part(
     let mut changed = false;
     // Deepin: the box of pixels whose class differs from what was cached.
     let mut classes_changed: Option<(usize, usize, usize, usize)> = None;
+    // Xfce: the box of pixels whose RGB differs from what was cached.
+    let mut rgb_changed: Option<(usize, usize, usize, usize)> = None;
     let mut row = 0u16;
     while row < part.height {
         let h = BAND_ROWS.min(part.height - row);
@@ -1429,11 +1460,26 @@ fn read_part(
             for (dx, px) in line.chunks_exact(4).enumerate() {
                 let i = py * pw + px0 + dx;
                 match desktop {
-                    Desktop::Caja | Desktop::Xfce => {
+                    Desktop::Caja => {
                         if let Some(m) = c.mask.get_mut(i) {
                             let visible = !is_key(px, msb_first, desktop);
                             changed |= *m != visible;
                             *m = visible;
+                        }
+                    }
+                    Desktop::Xfce => {
+                        if let Some(p) = c.rgb.get_mut(3 * i..3 * i + 3) {
+                            let rgb = pixel_rgb(px, msb_first);
+                            if p != rgb {
+                                p.copy_from_slice(&rgb);
+                                let (x, y) = (px0 + dx, py);
+                                rgb_changed = Some(match rgb_changed {
+                                    None => (x, y, x, y),
+                                    Some((x0, y0, x1, y1)) => {
+                                        (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+                                    }
+                                });
+                            }
                         }
                     }
                     Desktop::Dde => {
@@ -1456,6 +1502,17 @@ fn read_part(
             }
         }
         row += h;
+    }
+    // Xfce: the rows and columns through the changed pixels, from the cached
+    // RGB. A band's run can run out past the damage, so these are full lines.
+    if let (Desktop::Xfce, Some((x0, y0, x1, y1))) = (desktop, rgb_changed) {
+        let dirty = mask::Area {
+            x: x0,
+            y: y0,
+            w: x1 - x0 + 1,
+            h: y1 - y0 + 1,
+        };
+        changed |= mask::band_update(&c.rgb, pw, ph, KEY, &mut c.flags, &mut c.mask, dirty);
     }
     // A repaint that left every pixel in the same class (most of them) changes
     // nothing about what is visible: no refine, no shape.
@@ -1633,13 +1690,6 @@ fn bg_state_file() -> PathBuf {
         .join("mate-mirror-background")
 }
 
-/// Give DDE's desktop window its original opacity back if a mirror run that
-/// hid it did not get to (a crash, a kill). Idempotent; a no-op without the
-/// state file `opacity` writes before it touches the window.
-pub(super) fn restore_desktop_opacity() {
-    opacity::restore_saved();
-}
-
 /// True while Caja is painting the key colour on our behalf. The still-frame
 /// writer (`overview`) checks it: its picture would replace the key and every
 /// icon would vanish into a photograph.
@@ -1687,9 +1737,10 @@ fn apply_key_mate() -> bool {
     if !sf.exists() {
         let mut saved = String::new();
         for (key, _) in BG_KEYS {
-            let Some(v) = gsettings_get(key) else {
+            let v = overview::gget(BG_SCHEMA, key);
+            if v.is_empty() {
                 return false;
-            };
+            }
             saved.push_str(&format!("{key}\t{v}\n"));
         }
         if let Some(d) = sf.parent() {
@@ -1700,7 +1751,7 @@ fn apply_key_mate() -> bool {
         }
     }
     for (key, value) in BG_KEYS {
-        gsettings_set(key, value);
+        overview::gset(BG_SCHEMA, key, value);
     }
     KEY_ACTIVE.store(true, Ordering::SeqCst);
     log::info!("MATE: desktop background set to the icon key colour {KEY_HEX}");
@@ -1720,28 +1771,12 @@ pub fn restore_background() {
     for line in text.lines() {
         if let Some((key, value)) = line.split_once('\t') {
             if BG_KEYS.iter().any(|(k, _)| *k == key) && !value.is_empty() {
-                gsettings_set(key, value);
+                overview::gset(BG_SCHEMA, key, value);
             }
         }
     }
     std::fs::remove_file(&sf).ok();
     log::info!("MATE: desktop background restored");
-}
-
-fn gsettings_get(key: &str) -> Option<String> {
-    let out = Command::new("gsettings")
-        .args(["get", BG_SCHEMA, key])
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-fn gsettings_set(key: &str, gvariant: &str) {
-    let _ = Command::new("gsettings")
-        .args(["set", BG_SCHEMA, key, gvariant])
-        .status();
 }
 
 #[cfg(test)]

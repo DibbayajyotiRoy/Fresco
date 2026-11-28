@@ -385,11 +385,7 @@ fn pid_is_fresco(pid: u32) -> bool {
 
 /// Next to `frescod.log` and the other state-dir markers.
 fn sentinel_path() -> PathBuf {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fresco")
-        .join("hover-active")
+    crate::config::state_dir().join("hover-active")
 }
 
 fn write_sentinel(path: &Path, pid: u32) {

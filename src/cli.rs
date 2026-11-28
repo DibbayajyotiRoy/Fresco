@@ -88,6 +88,13 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
     }
 }
 
+/// True when the GUI was launched with `--update`: the daemon's "Update now"
+/// notification does this so the install runs in the user's own session, where
+/// pkexec can reach a polkit agent. Only the exact flag counts.
+pub fn update_requested(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--update")
+}
+
 fn print_help() {
     println!(
         "Fresco — live wallpapers for Linux\n\n\
@@ -485,6 +492,65 @@ pub(crate) fn which(bin: &str) -> bool {
     std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
         .unwrap_or(false)
+}
+
+/// Which D-Bus daemon a `gdbus` call goes to. DDE's Appearance service is on
+/// the session bus; its Accounts service (the lock screen's background store,
+/// see `dde_lock`) is on the system bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bus {
+    Session,
+    System,
+}
+
+/// A `gdbus call` on `bus`, not yet run: stdin is closed and stdout/stderr are
+/// captured. `timeout_secs` is gdbus's own `--timeout`; `None` keeps its 25 s
+/// default. For the callers that need stdin or a bounded wait of their own.
+pub(crate) fn gdbus_command(
+    bus: Bus,
+    timeout_secs: Option<u32>,
+    dest: &str,
+    path: &str,
+    method: &str,
+    args: &[&str],
+) -> Command {
+    let mut cmd = Command::new("gdbus");
+    cmd.arg("call").arg(match bus {
+        Bus::Session => "--session",
+        Bus::System => "--system",
+    });
+    if let Some(secs) = timeout_secs {
+        cmd.args(["--timeout", &secs.to_string()]);
+    }
+    cmd.args(["--dest", dest, "--object-path", path])
+        .args(["--method", method])
+        .args(args)
+        .stdin(Stdio::null());
+    cmd
+}
+
+/// Run `gdbus call` and return its stdout. On failure the `Err` says why: the
+/// trimmed stderr, else the exit status, else why gdbus did not start.
+pub(crate) fn gdbus_call(
+    bus: Bus,
+    timeout_secs: Option<u32>,
+    dest: &str,
+    path: &str,
+    method: &str,
+    args: &[&str],
+) -> Result<String, String> {
+    let out = gdbus_command(bus, timeout_secs, dest, path, method, args)
+        .output()
+        .map_err(|e| format!("couldn't run gdbus: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("gdbus exited with {}", out.status)
+        } else {
+            stderr
+        });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Whether GTK's GStreamer media backend (`libmedia-gstreamer.so`) is
@@ -1386,5 +1452,17 @@ mod version_tests {
             let args = vec!["fresco".to_string(), flag.to_string()];
             assert_eq!(dispatch(&args), Some(0), "{flag}");
         }
+    }
+
+    /// `--update` must reach the GUI (dispatch returns None for any dash flag),
+    /// and be recognised only as the exact flag, never as a substring.
+    #[test]
+    fn update_flag_launches_the_gui_and_parses_exactly() {
+        let args = vec!["fresco".to_string(), "--update".to_string()];
+        assert_eq!(dispatch(&args), None);
+        assert!(update_requested(&args));
+        let args = vec!["fresco".to_string(), "--update-now".to_string()];
+        assert!(!update_requested(&args));
+        assert!(!update_requested(&["fresco".to_string()]));
     }
 }

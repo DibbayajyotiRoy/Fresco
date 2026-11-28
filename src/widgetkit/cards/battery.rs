@@ -44,7 +44,7 @@ use crate::widgetkit::canvas::Canvas;
 use crate::widgetkit::color::Color;
 use crate::widgetkit::geom::{Point, Rect, Size};
 use crate::widgetkit::paint::Fill;
-use crate::widgetkit::surface::WidgetSize;
+use crate::widgetkit::surface::{percent_into, WidgetSize};
 use crate::widgetkit::text::FontStack;
 use crate::widgetkit::theme::{self, Theme};
 use crate::widgetkit::typo::{self, Step};
@@ -113,26 +113,6 @@ fn is_warning(d: &BatteryData) -> bool {
     !d.charging && !d.full && percent_of(d) <= WARNING_AT
 }
 
-/// `84` -> `"84%"`, with no allocation and no way to panic.
-fn percent_text<'a>(buf: &'a mut [u8; 4], d: &BatteryData) -> &'a str {
-    let p = percent_of(d);
-    let n = if p >= 100 {
-        buf[0] = b'1';
-        buf[1] = b'0';
-        buf[2] = b'0';
-        3
-    } else if p >= 10 {
-        buf[0] = b'0' + p / 10;
-        buf[1] = b'0' + p % 10;
-        2
-    } else {
-        buf[0] = b'0' + p;
-        1
-    };
-    buf[n] = b'%';
-    std::str::from_utf8(&buf[..n + 1]).unwrap_or("")
-}
-
 /// Resolved geometry, shared by `measure` and `draw_at`.
 #[derive(Debug, Clone, Copy)]
 struct Layout {
@@ -164,7 +144,12 @@ fn layout(fonts: &mut FontStack, t: &Theme, d: &BatteryData, scale: f32) -> Layo
     // forever. Floored at `micro` so the original, pre-lock-scene chip is
     // pixel-identical at the default size.
     let text_size = (h * 0.5).max(Step::Micro.size());
-    let run = typo::mono_run(percent_text(&mut buf, d), text_size, fonts).color(t.accent_ink);
+    let run = typo::mono_run(
+        percent_into(&mut buf, percent_of(d) as f32 / 100.0),
+        text_size,
+        fonts,
+    )
+    .color(t.accent_ink);
     let text_w = fonts.measure(&run, scale).width;
 
     let w = pad_x * 2.0 + bolt_w + glyph_w + gap + text_w;
@@ -221,7 +206,12 @@ pub fn draw_at(c: &mut Canvas, fonts: &mut FontStack, t: &Theme, d: &BatteryData
     x += l.glyph_w + l.gap;
 
     let mut buf = [0u8; 4];
-    let run = typo::mono_run(percent_text(&mut buf, d), l.text_size, fonts).color(t.accent_ink);
+    let run = typo::mono_run(
+        percent_into(&mut buf, percent_of(d) as f32 / 100.0),
+        l.text_size,
+        fonts,
+    )
+    .color(t.accent_ink);
     let m = fonts.measure(&run, c.scale());
     let ty = cy - m.height / 2.0;
     c.text(fonts, &run, Point::new(x, ty));
@@ -336,14 +326,15 @@ mod tests {
     #[test]
     fn percent_formats_every_boundary_with_no_allocation() {
         let mut buf = [0u8; 4];
-        assert_eq!(percent_text(&mut buf, &data(0, false, false)), "0%");
-        assert_eq!(percent_text(&mut buf, &data(9, false, false)), "9%");
-        assert_eq!(percent_text(&mut buf, &data(10, false, false)), "10%");
-        assert_eq!(percent_text(&mut buf, &data(84, false, false)), "84%");
-        assert_eq!(percent_text(&mut buf, &data(99, false, false)), "99%");
-        assert_eq!(percent_text(&mut buf, &data(100, false, false)), "100%");
+        let mut pct = |p: u8| percent_into(&mut buf, p as f32 / 100.0).to_owned();
+        assert_eq!(pct(0), "0%");
+        assert_eq!(pct(9), "9%");
+        assert_eq!(pct(10), "10%");
+        assert_eq!(pct(84), "84%");
+        assert_eq!(pct(99), "99%");
+        assert_eq!(pct(100), "100%");
         // Out-of-range input clamps rather than producing garbage.
-        assert_eq!(percent_text(&mut buf, &data(255, false, false)), "100%");
+        assert_eq!(pct(255), "100%");
     }
 
     #[test]

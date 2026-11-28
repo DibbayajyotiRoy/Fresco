@@ -23,7 +23,6 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -32,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::lock::hosts::kde::{self, PLUGIN_ID};
 use super::{dde, overview};
+use crate::cli::{gdbus_command, Bus};
 use crate::config::{Config, Fit, Wallpaper};
 
 const DEST: &str = "org.kde.plasmashell";
@@ -366,10 +366,15 @@ fn restore_script(saved: &Saved) -> String {
 
 /// Run `script` in plasmashell; returns what it `print()`ed.
 fn evaluate(script: &str) -> Result<String, String> {
-    let mut cmd = Command::new("gdbus");
-    cmd.args(["call", "--session", "--timeout", "10"])
-        .args(["--dest", DEST, "--object-path", OBJECT, "--method", METHOD])
-        .arg(overview::gvariant_string_literal(script));
+    let arg = overview::gvariant_string_literal(script);
+    let mut cmd = gdbus_command(
+        Bus::Session,
+        Some(10),
+        DEST,
+        OBJECT,
+        METHOD,
+        &[arg.as_str()],
+    );
     let (ok, stdout, stderr) = kde::run_bounded(&mut cmd, SCRIPT_TIMEOUT + Duration::from_secs(2))?;
     if ok {
         Ok(stdout)
@@ -379,11 +384,14 @@ fn evaluate(script: &str) -> Result<String, String> {
 }
 
 fn shell_running() -> bool {
-    let mut cmd = Command::new("gdbus");
-    cmd.args(["call", "--session", "--timeout", "3"])
-        .args(["--dest", "org.freedesktop.DBus"])
-        .args(["--object-path", "/org/freedesktop/DBus"])
-        .args(["--method", "org.freedesktop.DBus.NameHasOwner", DEST]);
+    let mut cmd = gdbus_command(
+        Bus::Session,
+        Some(3),
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus.NameHasOwner",
+        &[DEST],
+    );
     kde::run_bounded(&mut cmd, Duration::from_secs(5))
         .is_ok_and(|(ok, out, _)| ok && out.contains("true"))
 }

@@ -178,8 +178,8 @@ pub fn apply(wallpaper: &Wallpaper) {
             gvariant_string_literal(&uri),
             gvariant_string_literal("zoom")
         );
-        gset(CINNAMON_LIST_KEY, &list);
-        gset(CINNAMON_MODE_KEY, "'mirror'");
+        gset(schema().name, CINNAMON_LIST_KEY, &list);
+        gset(schema().name, CINNAMON_MODE_KEY, "'mirror'");
         log::info!("overview background set to {}", frame.display());
         return;
     }
@@ -193,7 +193,7 @@ pub fn apply(wallpaper: &Wallpaper) {
         format!("'{}'", frame.display())
     };
     for key in s.keys {
-        gset(key, &gv);
+        gset(schema().name, key, &gv);
     }
     log::info!("overview background set to {}", frame.display());
 }
@@ -238,16 +238,16 @@ pub fn restore() {
         // landed yet.
         RestoreOp::Modern { mode, list } => {
             if !list.is_empty() {
-                gset(CINNAMON_LIST_KEY, list);
+                gset(schema().name, CINNAMON_LIST_KEY, list);
             }
             if !mode.is_empty() {
-                gset(CINNAMON_MODE_KEY, mode);
+                gset(schema().name, CINNAMON_MODE_KEY, mode);
             }
         }
         RestoreOp::Legacy(lines) => {
             for (key, v) in schema().keys.iter().zip(lines) {
                 if !v.is_empty() {
-                    gset(key, v);
+                    gset(schema().name, key, v);
                 }
             }
         }
@@ -403,8 +403,8 @@ fn save_original_once() {
         return;
     }
     if crate::capability::is_cinnamon() && cinnamon_modern() {
-        let list = gget(CINNAMON_LIST_KEY);
-        let mode = gget(CINNAMON_MODE_KEY);
+        let list = gget(schema().name, CINNAMON_LIST_KEY);
+        let mode = gget(schema().name, CINNAMON_MODE_KEY);
         // Nothing to restore, or the list is already our own frame (e.g. the
         // state file was lost while our frame was live) — in either case
         // there is no genuine "original" to record.
@@ -417,7 +417,11 @@ fn save_original_once() {
         std::fs::write(&sf, format!("{MODERN_MARKER}\n{mode}\n{list}\n")).ok();
         return;
     }
-    let values: Vec<String> = schema().keys.iter().map(|k| gget(k)).collect();
+    let values: Vec<String> = schema()
+        .keys
+        .iter()
+        .map(|k| gget(schema().name, k))
+        .collect();
     if values.iter().all(String::is_empty) {
         return;
     }
@@ -465,18 +469,21 @@ fn gnome_available() -> bool {
     }
 }
 
-fn gget(key: &str) -> String {
+/// `gsettings get <schema> <key>`, trimmed. Empty when the command fails: it
+/// prints nothing on stdout then, and a successful get always prints a GVariant.
+pub(super) fn gget(schema: &str, key: &str) -> String {
     Command::new("gsettings")
-        .args(["get", schema().name, key])
+        .args(["get", schema, key])
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default()
 }
 
-fn gset(key: &str, gvariant: &str) {
+/// `gsettings set <schema> <key> <gvariant>`. Failure is ignored.
+pub(super) fn gset(schema: &str, key: &str, gvariant: &str) {
     let _ = Command::new("gsettings")
-        .args(["set", schema().name, key, gvariant])
+        .args(["set", schema, key, gvariant])
         .status();
 }
 
@@ -701,10 +708,10 @@ mod tests {
                                   {'connector': <'HDMI-1'>, 'index': <1>, 'picture-uri': \
                                   <'file:///home/u/b.jpg'>, 'picture-options': <'zoom'>}]";
             let original_mode = "'independent'";
-            gset(CINNAMON_LIST_KEY, original_list);
-            gset(CINNAMON_MODE_KEY, original_mode);
-            assert_eq!(gget(CINNAMON_LIST_KEY), original_list);
-            assert_eq!(gget(CINNAMON_MODE_KEY), original_mode);
+            gset(schema().name, CINNAMON_LIST_KEY, original_list);
+            gset(schema().name, CINNAMON_MODE_KEY, original_mode);
+            assert_eq!(gget(schema().name, CINNAMON_LIST_KEY), original_list);
+            assert_eq!(gget(schema().name, CINNAMON_MODE_KEY), original_mode);
 
             // --- backup ---
             let sf = state_file();
@@ -719,14 +726,14 @@ mod tests {
                 RestoreOp::Legacy(_) => panic!("expected modern state format"),
             }
             // Second call must be a no-op (backup-once guard).
-            gset(CINNAMON_LIST_KEY, "[]");
+            gset(schema().name, CINNAMON_LIST_KEY, "[]");
             save_original_once();
             assert_eq!(
                 std::fs::read_to_string(&sf).unwrap(),
                 saved,
                 "save_original_once overwrote an existing backup"
             );
-            gset(CINNAMON_LIST_KEY, original_list); // put it back for the apply step
+            gset(schema().name, CINNAMON_LIST_KEY, original_list); // put it back for the apply step
 
             // --- apply (via the same pure helpers `apply()` uses) ---
             let frame = cache_dir().join("overview-999999.png");
@@ -736,17 +743,17 @@ mod tests {
                 gvariant_string_literal(&uri),
                 gvariant_string_literal("zoom")
             );
-            gset(CINNAMON_LIST_KEY, &list);
-            gset(CINNAMON_MODE_KEY, "'mirror'");
-            let applied_list = gget(CINNAMON_LIST_KEY);
+            gset(schema().name, CINNAMON_LIST_KEY, &list);
+            gset(schema().name, CINNAMON_MODE_KEY, "'mirror'");
+            let applied_list = gget(schema().name, CINNAMON_LIST_KEY);
             assert!(applied_list.contains(&frame.to_string_lossy().into_owned()));
             assert!(is_own_frame_list(&applied_list));
-            assert_eq!(gget(CINNAMON_MODE_KEY), "'mirror'");
+            assert_eq!(gget(schema().name, CINNAMON_MODE_KEY), "'mirror'");
 
             // --- restore ---
             restore();
-            assert_eq!(gget(CINNAMON_LIST_KEY), original_list);
-            assert_eq!(gget(CINNAMON_MODE_KEY), original_mode);
+            assert_eq!(gget(schema().name, CINNAMON_LIST_KEY), original_list);
+            assert_eq!(gget(schema().name, CINNAMON_MODE_KEY), original_mode);
             assert!(!sf.exists(), "restore should remove the state file");
             true
         };

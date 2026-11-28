@@ -30,6 +30,8 @@ x11rb::atom_manager! {
         _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_WM_STATE_MAXIMIZED_HORZ,
         _NET_CLIENT_LIST_STACKING,
+        _NET_ACTIVE_WINDOW,
+        _NET_CURRENT_DESKTOP,
         _NET_RESTACK_WINDOW,
         _NET_WM_NAME,
         UTF8_STRING,
@@ -91,6 +93,35 @@ fn window_state_atoms(kind: WindowKind, atoms: &Atoms) -> Vec<Atom> {
         atoms._NET_WM_STATE_SKIP_PAGER,
     ]);
     states
+}
+
+/// EWMH `_NET_WM_PID` plus ICCCM `WM_CLIENT_MACHINE` on a top-level window
+/// Fresco creates with raw XCB. A toolkit would set these; nothing does for us,
+/// and tools that walk `_NET_CLIENT_LIST_STACKING` (eSearch, xdotool) need them
+/// (issue #163). Interns the atom itself so every `Atoms` table can call it.
+pub fn set_pid_props<C: Connection>(conn: &C, window: Window) -> Result<()> {
+    let pid_atom = conn.intern_atom(false, b"_NET_WM_PID")?.reply()?.atom;
+    conn.change_property32(
+        PropMode::REPLACE,
+        window,
+        pid_atom,
+        AtomEnum::CARDINAL,
+        &[std::process::id()],
+    )?;
+    // Skip the machine name if the kernel won't say it; the PID is still set.
+    if let Ok(host) = std::fs::read_to_string("/proc/sys/kernel/hostname") {
+        let host = host.trim();
+        if !host.is_empty() {
+            conn.change_property8(
+                PropMode::REPLACE,
+                window,
+                AtomEnum::WM_CLIENT_MACHINE,
+                AtomEnum::STRING,
+                host.as_bytes(),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 pub struct WallpaperWindow {
@@ -194,6 +225,8 @@ impl WallpaperWindow {
             &motif,
         )?;
 
+        set_pid_props(conn, window)?;
+
         pass_clicks_through(conn, window)?;
 
         conn.map_window(window)?;
@@ -202,8 +235,8 @@ impl WallpaperWindow {
 
         // Wait until the window is actually viewable before the caller embeds mpv
         // in it. On a cold boot the X server + WM are slow to process the map; if
-        // mpv brings up its display-synced video output (vo=gpu, video-sync=
-        // display-resample) on a not-yet-viewable window, it stalls on the first
+        // mpv brings up its display-synced video output (vo=gpu, display-timed
+        // presentation) on a not-yet-viewable window, it stalls on the first
         // frame and stays frozen until the next rebuild — the "wallpaper is static
         // after reboot until I reselect it" bug. Bounded poll: returns immediately
         // once mapped (the warm / reselect case) and never blocks startup for long.
@@ -389,6 +422,7 @@ pub fn force_compositor_restack<C: Connection>(
         AtomEnum::STRING,
         b"Fresco restack helper",
     )?;
+    set_pid_props(conn, window)?;
     conn.map_window(window)?;
     conn.flush()?;
     wait_until_viewable(conn, window);
@@ -483,6 +517,8 @@ pub(super) mod tests {
             _NET_WM_STATE_MAXIMIZED_VERT: 17,
             _NET_WM_STATE_MAXIMIZED_HORZ: 18,
             _NET_CLIENT_LIST_STACKING: 11,
+            _NET_CURRENT_DESKTOP: 20,
+            _NET_ACTIVE_WINDOW: 21,
             _NET_RESTACK_WINDOW: 16,
             _NET_WM_NAME: 12,
             UTF8_STRING: 13,
@@ -837,5 +873,61 @@ pub(super) mod tests {
         check("no window manager");
         let _wm = FramingWm::start();
         check("a window manager that frames its clients");
+    }
+
+    /// Issue #163: the real wallpaper creation path must leave `_NET_WM_PID`
+    /// (our PID) and a non-empty `WM_CLIENT_MACHINE` on the window, or
+    /// `_NET_CLIENT_LIST_STACKING` walkers like eSearch fail.
+    /// Needs an X server: `xvfb-run -a cargo test --lib x11win -- --ignored`
+    #[test]
+    #[ignore = "needs an X server (xvfb-run)"]
+    fn wallpaper_window_carries_pid_and_client_machine_on_xvfb() {
+        use x11rb::rust_connection::RustConnection;
+        let (conn, num) = RustConnection::connect(None).unwrap();
+        let screen = conn.setup().roots[num].clone();
+        let atoms = Atoms::new(&conn).unwrap().reply().unwrap();
+        let monitor = Monitor {
+            connector: "TEST-1".into(),
+            x: 0,
+            y: 0,
+            width: 320,
+            height: 200,
+            scale_milli: 1000,
+        };
+        let w =
+            WallpaperWindow::create(&conn, &screen, &atoms, &monitor, WindowKind::Desktop).unwrap();
+
+        let pid_atom = conn
+            .intern_atom(false, b"_NET_WM_PID")
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        let pid = conn
+            .get_property(false, w.window, pid_atom, AtomEnum::CARDINAL, 0, 1)
+            .unwrap()
+            .reply()
+            .unwrap();
+        assert_eq!(
+            pid.value32().and_then(|mut v| v.next()),
+            Some(std::process::id())
+        );
+
+        let machine = conn
+            .get_property(
+                false,
+                w.window,
+                AtomEnum::WM_CLIENT_MACHINE,
+                AtomEnum::STRING,
+                0,
+                256,
+            )
+            .unwrap()
+            .reply()
+            .unwrap();
+        assert!(!machine.value.is_empty(), "WM_CLIENT_MACHINE is missing");
+
+        w.destroy(&conn);
+        conn.flush().unwrap();
     }
 }

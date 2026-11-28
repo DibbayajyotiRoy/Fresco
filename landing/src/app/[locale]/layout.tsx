@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 import { Inter, JetBrains_Mono, Noto_Sans_Arabic } from "next/font/google";
-import { Analytics } from "@vercel/analytics/next";
 import { MotionProvider } from "@/components/motion/motion-provider";
 import { SoundProvider } from "@/components/sound-provider";
 import { SiteNav } from "@/components/site-nav";
@@ -216,7 +215,6 @@ export default async function RootLayout({
           nameFont="var(--font-inter)"
           className="hidden! sm:flex!"
         />
-        <Analytics />
       </body>
     </html>
   );

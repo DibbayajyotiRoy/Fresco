@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "main": ".open-next/worker.js",
+  "name": "fresco",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "kv_namespaces": [{ "binding": "NEXT_INC_CACHE_KV", "id": "58ec67f8f6d142cf99a1dc1959880480" }],
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "fresco" }]
+}

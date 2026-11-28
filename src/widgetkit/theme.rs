@@ -785,7 +785,6 @@ impl Theme {
     pub fn passes_body_text(&self, ink: Color) -> bool {
         self.contrast_on_text(ink) >= AA_TEXT
     }
-
 }
 
 /// Fresco's six accents, dark and light variants, exactly as

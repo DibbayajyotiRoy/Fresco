@@ -114,7 +114,12 @@ fn advance_auto_cycle(
     now: Instant,
     blocked: bool,
 ) -> bool {
-    if !auto_cycle_due(&config.auto_cycle, last_cycle, now, blocked || !config.enabled) {
+    if !auto_cycle_due(
+        &config.auto_cycle,
+        last_cycle,
+        now,
+        blocked || !config.enabled,
+    ) {
         return false;
     }
     let current = config.wallpaper.clone();
@@ -3154,7 +3159,12 @@ fn wayland_auto_cycle(
     paused: bool,
     locked: bool,
 ) {
-    if !advance_auto_cycle(config, last_cycle, now, paused || locked || config.performance_mode) {
+    if !advance_auto_cycle(
+        config,
+        last_cycle,
+        now,
+        paused || locked || config.performance_mode,
+    ) {
         return;
     }
     let transition = config.effective_transition(&config.wallpaper);

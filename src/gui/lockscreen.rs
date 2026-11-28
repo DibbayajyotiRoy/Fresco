@@ -892,7 +892,9 @@ fn add_look_group(
     let clock_row = adw::ComboRow::new();
     clock_row.set_title(t!("Clock style"));
     clock_row.set_subtitle(t!("Overrides the preset’s own clock look"));
-    clock_row.set_model(Some(&gtk4::StringList::new(&table_labels(&CLOCK_OVERRIDE_TABLE))));
+    clock_row.set_model(Some(&gtk4::StringList::new(&table_labels(
+        &CLOCK_OVERRIDE_TABLE,
+    ))));
     clock_row.set_selected(table_index(&CLOCK_OVERRIDE_TABLE, cur.clock_theme));
     {
         let state = state.clone();
@@ -1149,7 +1151,10 @@ const LIVE_VIDEO_TABLE: [(LiveVideo, &str); 3] = [
 ];
 
 fn live_video_from_index(i: u32) -> LiveVideo {
-    LIVE_VIDEO_TABLE.get(i as usize).map(|(v, _)| *v).unwrap_or_default()
+    LIVE_VIDEO_TABLE
+        .get(i as usize)
+        .map(|(v, _)| *v)
+        .unwrap_or_default()
 }
 
 fn add_motion_group(
@@ -1167,7 +1172,9 @@ fn add_motion_group(
     // selected-value label ("On AC power only") for width and was clipping
     // it to "On AC po…".
     row.set_subtitle(t!("Video on the lock screen uses more battery"));
-    row.set_model(Some(&gtk4::StringList::new(&table_labels(&LIVE_VIDEO_TABLE))));
+    row.set_model(Some(&gtk4::StringList::new(&table_labels(
+        &LIVE_VIDEO_TABLE,
+    ))));
     row.set_selected(table_index(&LIVE_VIDEO_TABLE, cur.live_video));
     {
         let state = state.clone();

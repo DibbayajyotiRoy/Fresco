@@ -40,9 +40,7 @@ pub struct CatalogItem {
 /// Endpoint returning the JSON array of published items.
 pub fn catalog_url() -> String {
     std::env::var("FRESCO_CATALOG_URL").unwrap_or_else(|_| {
-        format!(
-            "{URL}/rest/v1/catalog_items?select=*&published=eq.true&order=created_at.desc"
-        )
+        format!("{URL}/rest/v1/catalog_items?select=*&published=eq.true&order=created_at.desc")
     })
 }
 
@@ -81,10 +79,12 @@ pub fn record_install(item_id: &str) {
     if crate::telemetry::suppressed() {
         return;
     }
-    let _ = with_key(ureq::post(&format!("{URL}/rest/v1/rpc/catalog_count_install")))
-        .set("Content-Type", "application/json")
-        .timeout(std::time::Duration::from_secs(10))
-        .send_json(serde_json::json!({ "item": item_id }));
+    let _ = with_key(ureq::post(&format!(
+        "{URL}/rest/v1/rpc/catalog_count_install"
+    )))
+    .set("Content-Type", "application/json")
+    .timeout(std::time::Duration::from_secs(10))
+    .send_json(serde_json::json!({ "item": item_id }));
 }
 
 #[cfg(test)]

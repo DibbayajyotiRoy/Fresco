@@ -16,11 +16,11 @@
     "@ahtmljs/next": "^0.9.1",
     "@ahtmljs/schema": "^0.9.1",
     "@gsap/react": "^2.1.2",
+    "@opennextjs/cloudflare": "^1.20.17",
     "@radix-ui/react-accordion": "^1.2.2",
     "@radix-ui/react-separator": "^1.1.1",
     "@radix-ui/react-slot": "^1.1.1",
     "@roy-ui/ui": "^0.0.16",
-    "@vercel/analytics": "^1.4.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "gsap": "^3.15.0",
@@ -30,8 +30,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^2.6.0",
-    "unicode-animations": "^1.0.3",
-    "@opennextjs/cloudflare": "^1.20.17"
+    "unicode-animations": "^1.0.3"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",

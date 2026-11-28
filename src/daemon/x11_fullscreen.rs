@@ -42,7 +42,7 @@ pub fn covered_connectors<C: Connection>(
 ) -> HashMap<String, String> {
     let mut covered = HashMap::new();
     // Absolute rects (x0, y0, x1, y1) of counted windows, for the union check.
-    let mut others: Vec<((i64, i64, i64, i64), String)> = Vec::new();
+    let mut others: Vec<(Rect, String)> = Vec::new();
     let Ok(list) = conn
         .get_property(
             false,
@@ -146,11 +146,11 @@ pub fn covered_connectors<C: Connection>(
             if covered.contains_key(&m.connector) {
                 continue;
             }
-            let hits: Vec<((i64, i64, i64, i64), &String)> = others
+            let hits: Vec<(Rect, &String)> = others
                 .iter()
                 .filter_map(|(r, t)| clip_rect(*r, m).map(|c| (c, t)))
                 .collect();
-            let rects: Vec<(i64, i64, i64, i64)> = hits.iter().map(|(c, _)| *c).collect();
+            let rects: Vec<Rect> = hits.iter().map(|(c, _)| *c).collect();
             let marea = i64::from(m.width) * i64::from(m.height);
             // Integer 90% check, same style as `overlap_at_least`.
             if !hits.is_empty() && union_area(&rects) * 10 >= marea * 9 {
@@ -314,8 +314,11 @@ fn overlap_at_least(x: i32, y: i32, w: u32, h: u32, m: &Monitor, threshold: f64)
     inter * scale >= marea * num
 }
 
-/// `r` (x0, y0, x1, y1) clipped to the monitor, or `None` when nothing is left.
-fn clip_rect(r: (i64, i64, i64, i64), m: &Monitor) -> Option<(i64, i64, i64, i64)> {
+/// Half-open `(x0, y0, x1, y1)` in root coordinates.
+type Rect = (i64, i64, i64, i64);
+
+/// `r` clipped to the monitor, or `None` when nothing is left.
+fn clip_rect(r: Rect, m: &Monitor) -> Option<Rect> {
     let (mx0, my0) = (i64::from(m.x), i64::from(m.y));
     let c = (
         r.0.max(mx0),
@@ -330,7 +333,7 @@ fn clip_rect(r: (i64, i64, i64, i64), m: &Monitor) -> Option<(i64, i64, i64, i64
 /// compression: every grid cell between sorted unique xs and ys counts once if
 /// any rect contains it. O(n^3) in the rect count; n is the visible window
 /// count (tens), so that is fine on the 2s poll.
-fn union_area(rects: &[(i64, i64, i64, i64)]) -> i64 {
+fn union_area(rects: &[Rect]) -> i64 {
     let mut xs: Vec<i64> = rects.iter().flat_map(|r| [r.0, r.2]).collect();
     let mut ys: Vec<i64> = rects.iter().flat_map(|r| [r.1, r.3]).collect();
     xs.sort_unstable();
@@ -787,7 +790,7 @@ mod tests {
     }
 
     /// Same 90% rule the covered check applies to a set of absolute rects.
-    fn union_covers(rects: &[(i64, i64, i64, i64)], m: &Monitor) -> bool {
+    fn union_covers(rects: &[Rect], m: &Monitor) -> bool {
         let clipped: Vec<_> = rects.iter().filter_map(|r| clip_rect(*r, m)).collect();
         let marea = i64::from(m.width) * i64::from(m.height);
         union_area(&clipped) * 10 >= marea * 9

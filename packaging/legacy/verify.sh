@@ -11,6 +11,9 @@
 set -euo pipefail
 
 DEB="${1:?usage: verify.sh <fresco-legacy.deb>}"
+# apt reads a bare relative path ("legacy/x.deb") as a package name; it only
+# takes a file when the argument starts with / or ./ (failed the 1.1.56 run).
+DEB="$(readlink -f "$DEB")"
 SMOKE_SECONDS="${SMOKE_SECONDS:-8}"
 
 fail() { echo "verify: FAIL: $*" >&2; exit 1; }

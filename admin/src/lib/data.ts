@@ -3,6 +3,7 @@ import "server-only";
 import { cache } from "react";
 
 import { buildFixtures, fixturesEnabled } from "@/lib/fixtures";
+import { selectAll } from "@/lib/select-all";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type {
   CatalogItem,
@@ -136,84 +137,6 @@ export type DataResult<T> =
   | { ok: false; error: string };
 
 const SUPABASE_MISSING = "Set SUPABASE_SERVICE_ROLE_KEY in .env.local";
-
-/**
- * Rows asked for per request. Supabase caps every response at the project's
- * `max_rows` (1000 by default) whatever `.limit()` says, and it truncates
- * silently — a normal 200 with fewer rows. `getInstalls` used to ask for
- * `.limit(10000)`, get exactly 1000 back, and the dashboard reported 1000
- * installs while the table held more. Anything that can outgrow one page goes
- * through `selectAll` instead.
- */
-const PAGE_SIZE = 1000;
-
-/**
- * Refuse rather than truncate past this many rows. It only exists so a runaway
- * table cannot turn one render into hundreds of parallel requests; hitting it
- * surfaces as an error on the page, never as a number quietly clipped to the
- * cap — that silent under-report is exactly what `selectAll` removes.
- */
-const MAX_ROWS = 50_000;
-
-type QueryError = { message: string; code?: string };
-
-type PageResult = {
-  data: unknown[] | null;
-  error: QueryError | null;
-  count: number | null;
-};
-
-/**
- * Fetch every row a query matches, one page at a time.
- *
- * `page(from, to, withCount)` builds the query fresh, ends it with
- * `.range(from, to)`, and passes `{ count: "exact" }` to `.select()` when
- * `withCount` is set. Only the first page asks for the count; the rest go out
- * in parallel once the total is known, so any table size costs two round trips
- * rather than one per page. The step is whatever the first page actually
- * returned, which keeps this correct on a project whose `max_rows` is set
- * below PAGE_SIZE.
- *
- * The query MUST be ordered on keys that never change, with new rows sorting
- * last (an ascending identity id, or creation time plus a unique tiebreaker).
- * The pages are separate requests: ordering on something that moves —
- * `last_seen`, or anything newest-first — lets a row written mid-fetch shift
- * the page boundaries, duplicating or skipping rows. Callers restore their
- * display order after the fetch.
- */
-async function selectAll<T>(
-  page: (from: number, to: number, withCount: boolean) => PromiseLike<PageResult>
-): Promise<{ data: T[]; error: QueryError | null }> {
-  const first = await page(0, PAGE_SIZE - 1, true);
-  if (first.error) return { data: [], error: first.error };
-
-  const rows = (first.data ?? []) as T[];
-  const total = first.count ?? rows.length;
-
-  if (total > MAX_ROWS) {
-    return {
-      data: [],
-      error: {
-        message: `${total} rows match, over the ${MAX_ROWS}-row cap in selectAll — aggregate this query in SQL or raise MAX_ROWS.`,
-      },
-    };
-  }
-
-  const step = rows.length;
-  if (step === 0 || step >= total) return { data: rows, error: null };
-
-  const pending: PromiseLike<PageResult>[] = [];
-  for (let from = step; from < total; from += step) {
-    pending.push(page(from, from + step - 1, false));
-  }
-
-  for (const res of await Promise.all(pending)) {
-    if (res.error) return { data: [], error: res.error };
-    rows.push(...((res.data ?? []) as T[]));
-  }
-
-  return { data: rows, error: null };
-}
 
 /** Fetch all feedback rows, newest first. Deduped per render. */
 export const getFeedback = cache(async (): Promise<DataResult<Feedback[]>> => {
@@ -733,22 +656,30 @@ export const getSupportThreads = cache(async (): Promise<
   const threads = (threadsRes.data ?? []) as SupportThread[];
   if (threads.length === 0) return { ok: true, data: [] };
 
-  const messagesRes = await supabase
-    .from("support_messages")
-    .select("id, ticket, sender, body, created_at")
-    .in(
-      "ticket",
-      threads.map((t) => t.ticket)
-    )
-    .order("created_at", { ascending: true })
-    .limit(5000);
+  // Paged, not `.limit(5000)`: Supabase answers with at most `max_rows` (1000)
+  // whatever the limit says, silently. Oldest-first, that kept the 1000 oldest
+  // messages and dropped the newest, so a thread whose messages were all recent
+  // showed up empty in the inbox. (created_at, id) never changes and new rows
+  // sort last, which is what `selectAll` needs.
+  const tickets = threads.map((t) => t.ticket);
+  const messagesRes = await selectAll<SupportMessage>((from, to, withCount) =>
+    supabase
+      .from("support_messages")
+      .select("id, ticket, sender, body, created_at", {
+        count: withCount ? "exact" : undefined,
+      })
+      .in("ticket", tickets)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to)
+  );
 
   if (messagesRes.error) {
     return { ok: false, error: messagesRes.error.message };
   }
 
   const byTicket = new Map<string, SupportMessage[]>();
-  for (const m of (messagesRes.data ?? []) as SupportMessage[]) {
+  for (const m of messagesRes.data) {
     const list = byTicket.get(m.ticket) ?? [];
     list.push(m);
     byTicket.set(m.ticket, list);
@@ -823,12 +754,19 @@ export const getSupportUnread = cache(async (): Promise<
     return { ok: true, data: NOTHING_UNREAD };
   }
 
-  const messagesRes = await supabase
-    .from("support_messages")
-    .select("ticket, sender, created_at")
-    .in("ticket", tickets)
-    .order("created_at", { ascending: true })
-    .limit(5000);
+  // Paged for the same reason as `getSupportThreads`: `.limit(5000)` came back
+  // as the 1000 oldest rows, so the badge missed the newest unanswered messages.
+  const messagesRes = await selectAll<UnreadProbe>((from, to, withCount) =>
+    supabase
+      .from("support_messages")
+      .select("ticket, sender, created_at", {
+        count: withCount ? "exact" : undefined,
+      })
+      .in("ticket", tickets)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to)
+  );
 
   if (messagesRes.error) {
     if (messagesRes.error.code === "42P01") {
@@ -837,7 +775,7 @@ export const getSupportUnread = cache(async (): Promise<
     return { ok: false, error: messagesRes.error.message };
   }
 
-  const rows = (messagesRes.data ?? []) as UnreadProbe[];
+  const rows = messagesRes.data;
 
   // Pass one: the cutoff per thread. Threads with no maintainer message are
   // simply absent from the map, which reads as "no cutoff — everything counts".
